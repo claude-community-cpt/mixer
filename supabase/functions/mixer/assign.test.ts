@@ -163,6 +163,21 @@ describe("assignRound", () => {
     expect(r.noVolunteer).toBe(0);
   });
 
+  test("people who offered to host move tables each round like everyone else", () => {
+    // 54 people at tables of 6, as at Claude & Coffee: nobody has a table of
+    // their own, and every table still has someone who offered to host.
+    const people = makePeople(54);
+    const first = arrive(people, 6, 12);
+    for (const p of people) p.history = [first.find((s) => s.id === p.id)!.table];
+    const tables = numbers(tablesNeeded(54, 6, 12));
+    for (let r = 2; r <= 3; r++) {
+      const a = assignRound(people, tables, { seed: r });
+      for (const p of people.filter((x) => x.willHost)) expect(p.history).not.toContain(a[p.id]);
+      expect(stats(people, a).tablesWithoutVolunteer).toBe(0);
+      for (const p of people) p.history!.push(a[p.id]);
+    }
+  });
+
   test("45 people use 8 tables and still meet new people", () => {
     const r = run(45, 6, 3);
     expect(r.spread).toBeLessThanOrEqual(1);
