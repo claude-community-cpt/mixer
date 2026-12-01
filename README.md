@@ -42,7 +42,7 @@ The logic is in `supabase/functions/mixer/assign.ts`, with tests next to it.
 - **On arrival** a guest gets a table at once and keeps it. Two tables fill at a time, a newcomer goes to the one where they add the most variety, and the next table opens when one is full.
 - **When round 1 starts**, a last table with half a table of people or fewer is folded into the other tables, as long as no table goes more than one over its size. Nobody else moves.
 - **Later rounds** are worked out when the round starts, from who is in the room. The search keeps tables full and even, avoids pairs who have already sat together and tables a guest has already sat at, mixes experience levels and kinds of work, and puts someone who offered to host at every table when there are enough of them.
-- **Table hosts** come from the people who ticked "happy to host a table" at sign-up. The one who has hosted least is picked. A table with no volunteer is asked "who will kick things off?", and a host can name anyone from the host page.
+- **Table hosts** come from the people who ticked "happy to host a table" at sign-up. They change tables each round like everyone else; nobody has a table of their own. At each table the one who has hosted least is picked. A table with no volunteer is asked "who will kick things off?", and a host can name anyone from the host page.
 - **Latecomers** go to the smallest table in use.
 
 ## The sign-up list and privacy
