@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
-import QRCode from "qrcode";
 import { api, eventCode, tableColor, type EventInfo, type RoomTable, type RoundInfo } from "./api";
 import { BASE } from "./route";
-import { clock, useCountdown, useLive, useRefreshAtZero, useSpin } from "./useLive";
+import { clock, useLive, useRefreshAtZero, useSpin, useTimer } from "./useLive";
 import { Brand } from "./Brand";
+import { Qr } from "./Qr";
+import { Slide, SLIDES } from "./slides";
 import { Wheel } from "./Wheel";
+
+export { Qr };
 
 export type VoteTally = { options: { id: string; text: string; votes: number }[]; voted: number; of: number };
 type RoomView = {
@@ -19,14 +22,6 @@ type RoomView = {
 export function joinUrl(code: string) {
   const def = (import.meta.env.VITE_EVENT_CODE as string) || "demo";
   return location.origin + BASE + (code === def ? "" : `?e=${encodeURIComponent(code)}`);
-}
-
-export function Qr({ url, size = 320 }: { url: string; size?: number }) {
-  const [src, setSrc] = useState("");
-  useEffect(() => {
-    QRCode.toDataURL(url, { width: size * 2, margin: 1, errorCorrectionLevel: "M" }).then(setSrc).catch(() => setSrc(""));
-  }, [url, size]);
-  return src ? <img className="qr" src={src} width={size} height={size} alt={`QR code for ${url}`} /> : null;
 }
 
 export function RoomGrid({ tables }: { tables: RoomTable[] }) {
@@ -71,12 +66,32 @@ export function VoteBars({ vote, top = 3 }: { vote: VoteTally; top?: number }) {
 
 export function Screen() {
   const code = useMemo(eventCode, []);
-  const live = useLive<RoomView>(code, () => api("room", { code }));
+  const live = useLive<RoomView>(code, () => api("room", { code }), [], { hosts: true });
   const view = live.data;
-  const left = useCountdown(view?.event.endsAt, view?.event.serverNow);
-  useRefreshAtZero(left, live.refresh);
+  const { left, paused, running } = useTimer(view?.event);
+  useRefreshAtZero(running, live.refresh);
   const spin = useSpin(view?.round.spunAt, view?.event.serverNow);
   const url = joinUrl(code);
+
+  // A host chooses the slide from the host page. While slides are up, the
+  // arrow keys (or a clicker) on this computer also step through them, until
+  // a host next picks one.
+  const served = view?.event.slide ?? null;
+  const [stepped, setStepped] = useState<number | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a slide chosen by a host always wins over the keys
+  useEffect(() => setStepped(null), [served]);
+  useEffect(() => {
+    if (served == null) return;
+    const onKey = (e: KeyboardEvent) => {
+      const step = ["ArrowRight", "PageDown", " "].includes(e.key) ? 1 : ["ArrowLeft", "PageUp"].includes(e.key) ? -1 : 0;
+      if (!step) return;
+      e.preventDefault();
+      setStepped((now) => Math.max(0, Math.min(SLIDES.length - 1, (now ?? served) + step)));
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [served]);
+  const slide = served == null ? null : (stepped ?? served);
 
   if (!view) return <main className="screen"><p className="sub">{live.error ? live.error.message : "Loading..."}</p></main>;
   const { event, round } = view;
@@ -85,15 +100,30 @@ export function Screen() {
   const wheelOn = event.phase === "wheel" || (event.phase === "table" && spin !== "done");
   // The topic stays hidden until the wheel has stopped.
   const topic = spin === "done" ? round.topic : null;
+  const header = (
+    <header className="row between">
+      <div className="stack tight"><Brand /><h1>{event.name}</h1></div>
+      <div className="row">
+        {started && slide == null && <span className="label">Round {round.number} of {event.totalRounds}</span>}
+        {timed && left != null && (
+          <span className={"timer huge" + (left === 0 && !paused ? " done" : "") + (paused ? " paused" : "")}>{clock(left)}{paused && <small>paused</small>}</span>
+        )}
+      </div>
+    </header>
+  );
+  if (slide != null) {
+    return (
+      <main className="screen slides">
+        {header}
+        <Slide index={slide} event={event} url={url} />
+        {event.practice && <p className="practicetag">Practice event</p>}
+        {live.stale && <p className="banner" role="status">Reconnecting...</p>}
+      </main>
+    );
+  }
   return (
     <main className={"screen phase-" + event.phase}>
-      <header className="row between">
-        <div className="stack tight"><Brand /><h1>{event.name}</h1></div>
-        <div className="row">
-          {started && <span className="label">Round {round.number} of {event.totalRounds} · {round.group}</span>}
-          {timed && left != null && <span className={"timer huge" + (left === 0 ? " done" : "")}>{clock(left)}</span>}
-        </div>
-      </header>
+      {header}
 
       {event.phase === "lobby" && (
         <div className="lobby">
@@ -103,8 +133,8 @@ export function Screen() {
           </div>
           <div className="stack">
             <h2>Scan to get your table</h2>
-            <p className="sub">Sign in with your first name and the email you registered with. Then grab a coffee, find your table and add a topic you'd like to talk about.</p>
-            <p className="bigcount">{view.guestCount} <span>checked in · {view.topicCount} topics so far</span></p>
+            <p className="sub">Sign in with your first name and the email you registered with. Then grab a coffee and find your table.</p>
+            <p className="bigcount">{view.guestCount} <span>checked in</span></p>
           </div>
         </div>
       )}
@@ -113,14 +143,14 @@ export function Screen() {
         <>
           <div className="stack hero">
             <h2>Find your new table</h2>
-            <p className="sub">Your table number is on your phone. Table hosts are in coral. Voting on the {round.group.toLowerCase()} topics opens when you're seated.</p>
+            <p className="sub">Your table number is on your phone. Table hosts are in coral. The vote opens when you're seated.</p>
           </div>
           <RoomGrid tables={view.tables} />
         </>
       )}
 
       {event.phase === "vote" && view.vote && (
-        <div className="votescreen">
+        <div className={"votescreen" + (view.vote.options.length > 8 ? " many" : "")} style={{ "--rows": Math.ceil(view.vote.options.length / 2) } as React.CSSProperties}>
           <div className="stack">
             <span className="label">Vote on your phone · pick up to {event.votesEach}</span>
             <h2 className="question">What should we talk about{round.number === 1 ? " first" : " next"}?</h2>
@@ -130,7 +160,15 @@ export function Screen() {
         </div>
       )}
 
-      {wheelOn && (
+      {wheelOn && round.picked && (
+        <div className="stack hero center">
+          <span className="label">The room has chosen</span>
+          <p className="chosen">{round.topic}</p>
+          <p className="sub">A clear favourite, so no wheel this round.</p>
+        </div>
+      )}
+
+      {wheelOn && !round.picked && (
         <Wheel round={round} spin={spin}>
           <h2>{topic ? "This round's topic" : round.spunAt ? "Spinning..." : round.top.length === 3 ? "The top three" : "The top topics"}</h2>
           {topic && <p className="chosen">{topic}</p>}

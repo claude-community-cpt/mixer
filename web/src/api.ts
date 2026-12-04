@@ -2,6 +2,10 @@ import { createClient } from "@supabase/supabase-js";
 
 const URL_BASE = import.meta.env.VITE_SUPABASE_URL as string;
 const KEY = import.meta.env.VITE_SUPABASE_KEY as string;
+// Runs the function next to the database instead of next to the visitor: one
+// long hop from the phone, then every database call is a short one.
+const REGION = (import.meta.env.VITE_FUNCTION_REGION as string) || "";
+const ENDPOINT = `${URL_BASE}/functions/v1/mixer${REGION ? `?forceFunctionRegion=${encodeURIComponent(REGION)}` : ""}`;
 
 export const supabase = createClient(URL_BASE, KEY, { auth: { persistSession: false } });
 
@@ -14,7 +18,7 @@ export class ApiError extends Error {
 export async function api<T = unknown>(action: string, body: Record<string, unknown> = {}): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(`${URL_BASE}/functions/v1/mixer`, {
+    res = await fetch(ENDPOINT, {
       method: "POST",
       headers: { "Content-Type": "application/json", apikey: KEY },
       body: JSON.stringify({ action, ...body }),
@@ -63,6 +67,10 @@ export type EventInfo = {
   groupNames: string[];
   /** When the running timer ends (voting, table or room discussion). */
   endsAt: string | null;
+  /** Seconds left on a paused timer. While it is set there is no endsAt. */
+  pausedLeft?: number | null;
+  /** The slide the big screen is showing in place of the event, if any. */
+  slide?: number | null;
   feedbackUrl: string | null;
   cardLine: string | null;
   practice: boolean;
@@ -77,6 +85,8 @@ export type RoundInfo = {
   topicId: string | null;
   topic: string | null;
   spunAt: string | null;
+  /** A host chose the topic without the wheel. */
+  picked?: boolean;
 };
 
 export type Seat = { name: string; host: boolean };

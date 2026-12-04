@@ -23,17 +23,25 @@ Add `?e=<event code>` to any path to use an event other than the default in `web
 
 | Step | Phones | Big screen | Moves on when |
 | --- | --- | --- | --- |
-| Doors open | Table number, table mates, "suggest a topic" | QR code, people checked in | A host starts round 1 voting |
+| Doors open | Table number and table mates | QR code, people checked in | A host starts round 1 voting |
 | Vote | The round's topics, pick up to two. No results | Live results | The timer ends, or a host ends it |
-| Wheel | "Eyes on the big screen" | The top three on a wheel | A host spins, then starts the table discussion |
+| Wheel | "Eyes on the big screen" | The top three on a wheel | A host spins (or picks without the wheel), then starts the table discussion |
 | Table discussion | The topic, and for the table host a short list of what to do | The topic and a countdown | The timer ends, or a host ends it |
-| Room discussion | The topic, optional thumbs up or down | The topic | A host gives out the next tables |
+| Room discussion | The topic, optional thumbs up or down, "suggest a topic" | The topic | A host gives out the next tables |
 | New tables (rounds 2 and up) | The new table number and who is there | Every table | A host starts the vote |
 | Finished | A keepsake card to save or share | Thanks | |
 
+A host can also step outside that order at any time, from the "Timer" and "Step" rows at the top of the host page:
+
+- **Timer**: pause and resume, add or take off a minute, or restart the step's timer. While paused nothing moves on by itself, and phones and the big screen say "paused".
+- **Back one step**: from any step to the one before, for a button pressed too soon. Votes, ratings and tables are kept. Going back from the new tables and forward again gives everyone the same table.
+- **Skip the wheel**: when the room has an obvious favourite, "End voting and skip the wheel" takes the top vote, or the host picks any of the top three by hand. "Use the wheel after all" clears that.
+- **End the event now**: closes the morning early from any round. Back one step undoes it.
+- **Slides**: the big screen can show a short set of slides (welcome, how the morning works, a break, the wrap-up) instead of the event. A host steps through them from the host page, or with the arrow keys on the computer that shows the screen. Slides never change the step, the timer or what phones show, and a slide left up gives way to the event as soon as the step changes or the wheel is spun. The slides are in `web/src/slides.tsx`.
+
 Phones and the big screen follow along by themselves. A guest who refreshes or closes the page comes back to the same place, and a guest who signs in again with the same name and email gets their seat back.
 
-Each round votes on its own group of topics. The groups are named in Setup (by default "Serious", "Practical" and "Fun"). A guest's suggestion reaches the vote only after a host has read it and added it to a group.
+Each round votes on its own group of topics. The groups are named in Setup (by default "Serious", "Practical" and "Fun"). The names are for hosts: guests' pages and the big screen never show them, and a guest first sees a round's topics when its vote opens. Guests can suggest a topic during a room discussion, and a suggestion reaches the vote only after a host has read it and added it to a group.
 
 ## Seating
 
@@ -72,7 +80,7 @@ Never commit a guest export, an attendee list, a host's contact details, a servi
 
 Browsers never read or write tables directly. Row level security is on with no policies, and every request goes through the `mixer` Edge Function, which uses the service role. Guests are identified by a random token kept on their phone.
 
-Live updates use a Supabase Realtime broadcast on `event:<code>` that only says "something changed". Pages then refetch, and also poll every 8 seconds in case the socket drops. Timed steps (the vote and the table discussion) end on the server the first time anyone asks for the event after the deadline, so no page has to stay open to keep time.
+Live updates use a Supabase Realtime broadcast on `event:<code>` that only says "something changed". Pages then refetch, and also poll in case the socket drops. A vote, a rating or a suggestion changes nothing on a guest's phone, so those are announced on `event:<code>:hosts`, which only the host page and the big screen listen to. Phones also wait a random moment (up to about a second) before they refetch, so a full room does not ask all at once when a step changes. Timed steps (the vote and the table discussion) end on the server the first time anyone asks for the event after the deadline, so no page has to stay open to keep time.
 
 ## Design
 
@@ -111,7 +119,7 @@ API_URL=https://<project-ref>.supabase.co/functions/v1/mixer \
   EVENT_CODE=<test event> HOST_EMAIL=<a host's email> HOST_PIN=<pin> GUESTS=70 bun scripts/simulate.ts
 ```
 
-`flow.test.ts` runs a whole 70-guest event against an in-memory stand-in for the database, so most changes can be checked without touching Supabase.
+`flow.test.ts` runs a whole 70-guest event against an in-memory stand-in for the database, so most changes can be checked without touching Supabase. It also runs "the awkward morning" (`runDrills` in `scenario.ts`): a room with more people than seats, nobody voting, a tie, two hosts pressing at once, people arriving and leaving at every step, a third of the room going home, and every host control. `DRILLS=1 GUESTS=90 bun scripts/simulate.ts` runs the same drills against a live test event.
 
 The simulation wipes the event it runs against, so only point it at a test event, never one people are using. It refuses the event codes `coffee` and `demo`.
 
@@ -125,4 +133,4 @@ The simulation wipes the event it runs against, so only point it at a test event
 
 CodeQL runs separately from `codeql.yml`. CI never talks to Supabase, so it does not touch any event.
 
-`web/.env` holds only public values (project URL, publishable key, default event code).
+`web/.env` holds only public values (project URL, publishable key, default event code, and the project's region). The pages ask for the function to run in the project's own region (`forceFunctionRegion`), next to the database. Left to itself Supabase runs it near the visitor, and then each of a request's several database calls crosses to the database's region and back. From a test machine in the US that halved the time to sign in.

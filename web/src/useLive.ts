@@ -4,7 +4,12 @@ import { ApiError, supabase } from "./api";
 // Loads a view from the API and keeps it fresh: on every "changed" ping from
 // the event's live channel, on a slow timer as a safety net, and whenever the
 // page becomes visible again.
-export function useLive<T>(code: string, load: (() => Promise<T>) | null, deps: unknown[] = []) {
+//
+// `hosts` also listens for the pings only host pages and the big screen get
+// (votes, ratings, suggestions). `calm` is for guests' phones: a room of them
+// answers a ping within a second or so of each other instead of all at once,
+// and checks in a little less often.
+export function useLive<T>(code: string, load: (() => Promise<T>) | null, deps: unknown[] = [], opts: { hosts?: boolean; calm?: boolean } = {}) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const [stale, setStale] = useState(false);
@@ -45,20 +50,32 @@ export function useLive<T>(code: string, load: (() => Promise<T>) | null, deps: 
       return;
     }
     refresh();
-    const channel = supabase.channel(`event:${code}`).on("broadcast", { event: "changed" }, () => refresh()).subscribe();
+    let waiting: ReturnType<typeof setTimeout> | undefined;
+    const ping = () => {
+      if (!opts.calm) return void refresh();
+      if (waiting) return;
+      waiting = setTimeout(() => {
+        waiting = undefined;
+        refresh();
+      }, Math.random() * 1200);
+    };
+    const channel = supabase.channel(`event:${code}`).on("broadcast", { event: "changed" }, ping).subscribe();
+    const hosts = opts.hosts ? supabase.channel(`event:${code}:hosts`).on("broadcast", { event: "changed" }, ping).subscribe() : null;
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") refresh();
-    }, 8000);
+    }, opts.calm ? 10000 + Math.random() * 4000 : 8000);
     const onVisible = () => document.visibilityState === "visible" && refresh();
     document.addEventListener("visibilitychange", onVisible);
     window.addEventListener("online", refresh);
     return () => {
       supabase.removeChannel(channel);
+      if (hosts) supabase.removeChannel(hosts);
       clearInterval(timer);
+      clearTimeout(waiting);
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("online", refresh);
     };
-  }, [code, !!load, refresh, ...deps]);
+  }, [code, !!load, refresh, opts.hosts, opts.calm, ...deps]);
 
   return { data, setData, error, stale, refresh };
 }
@@ -78,6 +95,13 @@ export function useCountdown(endsAt: string | null | undefined, serverNow: strin
     return () => clearInterval(t);
   }, [endsAt, serverNow]);
   return left;
+}
+
+/** The timer of the current step: running, or held where a host paused it. */
+export function useTimer(event: { endsAt: string | null; pausedLeft?: number | null; serverNow: string } | undefined) {
+  const running = useCountdown(event?.endsAt, event?.serverNow);
+  const paused = event?.pausedLeft != null;
+  return { left: paused ? (event?.pausedLeft ?? null) : running, paused, running };
 }
 
 export function clock(seconds: number | null) {

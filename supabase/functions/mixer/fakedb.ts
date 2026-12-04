@@ -21,7 +21,7 @@ const SPECS: Record<string, TableSpec> = {
     defaults: () => ({
       id: id(), phase: "lobby", round: 0, total_rounds: 3, round_minutes: 25, round_ends_at: null, current_poll: null,
       pin_fail_count: 0, pin_locked_until: null, feedback_url: null, created_at: stamp(), table_size: 6, vote_seconds: 120,
-      room_minutes: 10, votes_each: 2, group_names: ["Serious", "Practical", "Fun"], card_line: null, practice_of: null, purge_at: null, purged_at: null,
+      room_minutes: 10, votes_each: 2, group_names: ["Serious", "Practical", "Fun"], card_line: null, practice_of: null, purge_at: null, purged_at: null, paused_left: null, slide: null,
     }),
     unique: [["id"], ["code"]],
   },
@@ -44,7 +44,7 @@ const SPECS: Record<string, TableSpec> = {
   },
   topic_votes: { defaults: () => ({ created_at: stamp() }), unique: [["event_id", "round", "guest_id", "topic_id"]] },
   rounds: {
-    defaults: () => ({ top_ids: [], top_votes: [], topic_id: null, topic_text: null, spun_at: null }),
+    defaults: () => ({ top_ids: [], top_votes: [], topic_id: null, topic_text: null, spun_at: null, picked: false }),
     unique: [["event_id", "round"]],
   },
   ratings: { defaults: () => ({}), unique: [["event_id", "round", "guest_id"]] },
