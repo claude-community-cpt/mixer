@@ -80,7 +80,7 @@ export function Slide({ index, event, url }: { index: number; event: EventInfo; 
           <ol className="timeline">
             {[
               ["Welcome", "How it all works"],
-              ...Array.from({ length: rounds }, (_, i) => [`Round ${i + 1}`, "A new table and a new topic"]),
+              ...Array.from({ length: rounds }, (_, i) => [`Round ${i + 1}`, i === 0 ? "Your first table, and a topic the room picks" : "A new table and a new topic"]),
               ["Ask us anything", "Questions for the ambassadors"],
               ["Photo and coffee", "Stay and chat"],
             ].map(([title, text], i) => (

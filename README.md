@@ -133,4 +133,4 @@ The simulation wipes the event it runs against, so only point it at a test event
 
 CodeQL runs separately from `codeql.yml`. CI never talks to Supabase, so it does not touch any event.
 
-`web/.env` holds only public values (project URL, publishable key, default event code).
+`web/.env` holds only public values (project URL, publishable key, default event code, and the project's region). The pages ask for the function to run in the project's own region (`forceFunctionRegion`), next to the database. Left to itself Supabase runs it near the visitor, and then each of a request's several database calls crosses to the database's region and back. From a test machine in the US that halved the time to sign in.

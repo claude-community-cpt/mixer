@@ -150,7 +150,7 @@ export function Screen() {
       )}
 
       {event.phase === "vote" && view.vote && (
-        <div className="votescreen">
+        <div className={"votescreen" + (view.vote.options.length > 8 ? " many" : "")} style={{ "--rows": Math.ceil(view.vote.options.length / 2) } as React.CSSProperties}>
           <div className="stack">
             <span className="label">Vote on your phone · pick up to {event.votesEach}</span>
             <h2 className="question">What should we talk about{round.number === 1 ? " first" : " next"}?</h2>

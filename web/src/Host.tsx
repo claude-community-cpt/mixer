@@ -164,7 +164,7 @@ function Dashboard({ code, login, view, setView, refresh, stale, signOut }: {
     : event.phase === "wheel" ? "Voting opens again with a fresh timer, and the top three are counted again when it closes."
     : event.phase === "table" ? "The topic stays as it is. From the wheel you can spin again, pick another, or start the table discussion again."
     : event.phase === "room" ? "The table timer starts again from the top. Ratings given so far are kept."
-    : event.phase === "seating" ? "Everyone's phone goes back to their last table. The new tables are given out again when you move on."
+    : event.phase === "seating" ? "Everyone's phone goes back to their last table. The same new tables come back when you move on."
     : "Phones go back to the last room discussion.";
   const goBack = () => {
     if (window.confirm?.(`Go back to ${backTo}?\n\n${backNote}`) ?? true) act("back", { fromPhase: event.phase, fromRound: event.round });
