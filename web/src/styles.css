@@ -354,6 +354,15 @@ ul.mine { list-style: none; margin: 0; padding: 0; display: flex; flex-direction
   /* Room at the bottom for the "just arrived" code, so it never sits on a table or a topic. */
   .screen:has(> .corner) { padding-bottom: calc(96px + 44px); }
 }
+/* A short projector or laptop screen (1280 by 720, 1366 by 768): everything a little tighter, so 15 tables still clear the badge. */
+@media (min-width: 721px) and (max-height: 800px) {
+  .screen { gap: 14px; }
+  .screen > header h1 { font-size: 1.6em; }
+  .screen .room.dense { font-size: .7em; gap: .6em; }
+  .screen:has(> .corner) { padding-bottom: calc(72px + 32px); }
+  .corner { padding: 6px 12px 6px 6px; }
+  .corner .qr { width: 72px; height: 72px; }
+}
 @media (max-width: 720px) {
   .screen .room, .screen .room.dense { grid-template-columns: repeat(auto-fit, minmax(15em, 1fr)); }
   .lobby { grid-template-columns: minmax(0, 1fr); }

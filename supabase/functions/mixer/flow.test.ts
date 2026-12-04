@@ -115,9 +115,12 @@ test("a host can pause the timer, go back, skip the wheel, end early and show sl
   await expect(host("slide", { index: 999 })).rejects.toThrow("slide");
   state = await host("slide", { index: null });
   expect(state.event.slide).toBeNull();
+  // A slide left up gives way when the host presses the next step.
+  await host("slide", { index: 7 });
 
   // ----- pausing the vote -----
   state = await host("advance", { fromPhase: "lobby", fromRound: 0 });
+  expect(state.event.slide).toBeNull();
   const ballot = (await call("view", { token: tokens[0] })).vote.options;
   await call("vote", { token: tokens[0], topicIds: [ballot[1].id] });
   await call("vote", { token: tokens[1], topicIds: [ballot[1].id, ballot[2].id] });

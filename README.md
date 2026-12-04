@@ -37,7 +37,7 @@ A host can also step outside that order at any time, from the "Timer" and "Step"
 - **Back one step**: from any step to the one before, for a button pressed too soon. Votes, ratings and tables are kept. Going back from the new tables and forward again gives everyone the same table.
 - **Skip the wheel**: when the room has an obvious favourite, "End voting and skip the wheel" takes the top vote, or the host picks any of the top three by hand. "Use the wheel after all" clears that.
 - **End the event now**: closes the morning early from any round. Back one step undoes it.
-- **Slides**: the big screen can show a short set of slides (welcome, how the morning works, a break, the wrap-up) instead of the event. A host steps through them from the host page, or with the arrow keys on the computer that shows the screen. Slides never change the step, the timer or what phones show. The slides are in `web/src/slides.tsx`.
+- **Slides**: the big screen can show a short set of slides (welcome, how the morning works, a break, the wrap-up) instead of the event. A host steps through them from the host page, or with the arrow keys on the computer that shows the screen. Slides never change the step, the timer or what phones show, and a slide left up gives way to the event as soon as the step changes or the wheel is spun. The slides are in `web/src/slides.tsx`.
 
 Phones and the big screen follow along by themselves. A guest who refreshes or closes the page comes back to the same place, and a guest who signs in again with the same name and email gets their seat back.
 

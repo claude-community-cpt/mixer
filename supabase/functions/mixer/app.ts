@@ -366,8 +366,9 @@ async function replaceHost(db: Db, ev: Row, goneId: string) {
 
 /** Moves an event from one phase to the next only if nobody else already has. */
 async function step(db: Db, ev: Row, patch: Row): Promise<boolean> {
-  // A new phase never starts with the last one's paused timer.
-  const full = "phase" in patch ? { paused_left: null, ...patch } : patch;
+  // A new phase never starts with the last one's paused timer, and the big
+  // screen goes back to the event: the next step is what the room should see.
+  const full = "phase" in patch ? { paused_left: null, slide: null, ...patch } : patch;
   const rows = (await must(
     db.from("events").update(full).eq("id", ev.id).eq("phase", ev.phase).eq("round", ev.round).select("id"),
   )) as Row[];
@@ -404,12 +405,18 @@ async function closeVote(db: Db, ev: Row) {
   await step(db, ev, { phase: "wheel", round_ends_at: null });
 }
 
+/** A spin or a pick is for the room to watch, so a slide left up gives way to it. */
+async function offSlides(db: Db, ev: Row) {
+  if (ev.slide != null) await must(db.from("events").update({ slide: null }).eq("id", ev.id).select("id"));
+}
+
 async function spin(db: Db, ev: Row) {
   if (ev.phase !== "wheel") throw new ApiError("stale", "The wheel isn't up right now", 409);
   const row = (await must(db.from("rounds").select("*").eq("event_id", ev.id).eq("round", ev.round).maybeSingle())) as Row | null;
   const ids = (row?.top_ids as string[]) ?? [];
   if (!ids.length) throw new ApiError("no_topics", "There are no topics on the wheel");
   if (row!.spun_at) return;
+  await offSlides(db, ev);
   const pick = ids[randomIndex(ids.length)];
   const topic = (await must(db.from("topics").select("text").eq("id", pick).maybeSingle())) as Row | null;
   await must(
@@ -439,6 +446,7 @@ async function pickTopic(db: Db, evIn: Row, body: Row) {
   if (!ids.length) throw new ApiError("no_topics", "There are no topics to pick from");
   const pick = body.topicId == null ? ids[0] : clean(body.topicId, 64);
   if (!ids.includes(pick)) throw new ApiError("bad_topic", "Pick one of the top topics");
+  await offSlides(db, ev);
   const topic = (await must(db.from("topics").select("text").eq("id", pick).maybeSingle())) as Row | null;
   // Dated in the past, so no page waits for a wheel that is not turning.
   await must(

@@ -474,6 +474,12 @@ export async function runDrills(o: ScenarioOptions) {
   check((await o.call("room", { code: o.code })).event.slide === 8 && during.event.phase === "table" && during.round.topic === ballot2[0].text, "a slide on the big screen changes nothing on phones, and the timer keeps running");
   state = await host("slide", { index: null });
   check(state.event.slide == null && state.event.endsAt, "back to the event screen, timer still running");
+  await host("slide", { index: 8 });
+  await o.jump(0);
+  await o.call("view", { token: tokens[2] });
+  check((await o.call("room", { code: o.code })).event.slide == null, "a slide left up gives way when the table timer ends and the room discussion opens");
+  state = await host("back", { fromPhase: "room", fromRound: 2 });
+  check(state.event.phase === "table" && state.event.endsAt, "and the host can go back to the tables with a fresh timer");
 
   // ----- ending early by mistake, and undoing it -----
   state = await host("finish");

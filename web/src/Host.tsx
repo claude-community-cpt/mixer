@@ -329,8 +329,8 @@ function SlidesPanel({ view, busy, act }: { view: HostView; busy: boolean; act: 
       <summary><h2>Big screen slides{on ? <span className="onair"> · showing {now + 1} of {SLIDES.length}</span> : ""}</h2></summary>
       <p className="sub">
         {on
-          ? `The big screen is showing "${SLIDES[now]?.title ?? "a slide"}" in place of the event. Phones are not affected, and timers keep running.`
-          : "For the welcome and the wrap-up. A slide takes the place of the event on the big screen until you go back to it. Phones are not affected."}
+          ? `The big screen is showing "${SLIDES[now]?.title ?? "a slide"}" in place of the event. Phones are not affected, and timers keep running. The next step takes the slide down by itself.`
+          : "For the welcome and the wrap-up. A slide takes the place of the event on the big screen until you go back to it or press the next step. Phones are not affected."}
       </p>
       <div className="row">
         {!on && <button type="button" className="primary" disabled={busy} onClick={() => show(0)}>Start the welcome slides</button>}
