@@ -30,7 +30,7 @@ export function Guest() {
   const code = useMemo(eventCode, []);
   const tokenKey = `tm:${code}:token`;
   const [token, setToken] = useState<string | null>(() => store(tokenKey));
-  const live = useLive<GuestView>(code, token ? () => api("view", { token }) : null, [token]);
+  const live = useLive<GuestView>(code, token ? () => api("view", { token }) : null, [token], { calm: true });
 
   // The server no longer knows this phone (data wiped, or removed by the host).
   const forgotten = live.error?.code === "no_guest";

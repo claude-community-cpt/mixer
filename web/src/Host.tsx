@@ -52,7 +52,7 @@ export function Host() {
   const [pin, setPin] = useState("");
   const [loginError, setLoginError] = useState("");
   const [busy, setBusy] = useState(false);
-  const live = useLive<HostView>(code, login ? () => api("host.state", { code, ...login }) : null, [login]);
+  const live = useLive<HostView>(code, login ? () => api("host.state", { code, ...login }) : null, [login], { hosts: true });
 
   async function signIn(e: React.FormEvent) {
     e.preventDefault();

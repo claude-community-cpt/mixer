@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { ApiError, dispatch, hostEmailHash, pinHash } from "./app.ts";
 import { FakeDb } from "./fakedb.ts";
-import { type Call, runEvent } from "./scenario.ts";
+import { type Call, runDrills, runEvent } from "./scenario.ts";
 
 // deno-lint-ignore no-explicit-any
 type Any = any;
@@ -245,4 +245,17 @@ test("a host can pause the timer, go back, skip the wheel, end early and show sl
   state = await host("reset", { confirm: "RESET" });
   expect(state.event.slide).toBeNull();
   expect(state.event.pausedLeft).toBeNull();
+});
+
+test("the awkward morning: a full room, no votes, ties, two hosts at once, people coming and going", async () => {
+  const { call, jump } = await setUp("drill", "1234", "host@example.com");
+  const lines: string[] = [];
+  try {
+    const { notes } = await runDrills({ call, code: "drill", pin: "1234", email: "host@example.com", guests: 90, jump, log: (l) => lines.push(l) });
+    expect(notes.length).toBeGreaterThan(0);
+  } catch (e) {
+    console.log(lines.slice(-6).join("\n"));
+    throw e;
+  }
+  expect(lines.filter((l) => l.startsWith("ok")).length).toBeGreaterThan(50);
 });

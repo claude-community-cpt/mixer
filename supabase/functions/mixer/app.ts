@@ -122,13 +122,19 @@ async function getEvent(db: Db, code: unknown): Promise<Row> {
   return ev as Row;
 }
 
-async function notify(code: string) {
+/**
+ * Tells open pages that something changed, so they fetch it. "hosts" reaches
+ * only the host pages and the big screen: a vote, a rating or a suggestion
+ * changes nothing on other guests' phones, and in a full room there is one of
+ * those every second, so the phones are left alone.
+ */
+async function notify(code: string, who: "all" | "hosts" = "all") {
   if (!SUPABASE_URL) return; // tests
   try {
     await fetch(`${SUPABASE_URL}/realtime/v1/api/broadcast`, {
       method: "POST",
       headers: { "Content-Type": "application/json", apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}` },
-      body: JSON.stringify({ messages: [{ topic: `event:${code}`, event: "changed", payload: { at: Date.now() } }] }),
+      body: JSON.stringify({ messages: [{ topic: who === "all" ? `event:${code}` : `event:${code}:hosts`, event: "changed", payload: { at: Date.now() } }] }),
     });
   } catch (_) {
     // Pages also poll, so a missed ping only delays an update.
@@ -326,6 +332,22 @@ async function assignNextRound(db: Db, ev: Row, round: number) {
   if (rows.length) await must(db.from("seats").insert(rows).select("guest_id"));
 }
 
+/**
+ * Gives out the next round's tables. If they were given out once already (a
+ * host went back a step), the same tables come back, because people may have
+ * moved by then. Only someone who arrived in between is found a seat.
+ */
+async function openSeating(db: Db, ev: Row) {
+  const next = ev.round + 1;
+  const dealt = (await loadSeats(db, ev.id)).some((s) => s.round === next);
+  if (!dealt) await assignNextRound(db, ev, next);
+  const moved = await step(db, ev, { phase: "seating", round: next, round_ends_at: null });
+  if (!dealt || !moved) return;
+  const [guests, seats] = await Promise.all([loadGuests(db, ev.id), loadSeats(db, ev.id)]);
+  const seated = new Set(seats.filter((s) => s.round === next).map((s) => s.guest_id));
+  await seatGuests(db, { ...ev, phase: "seating", round: next }, guests.filter((g) => !g.left_at && !seated.has(g.id)));
+}
+
 /** If a table's host has gone, hands the job to someone else at the table who offered. */
 async function replaceHost(db: Db, ev: Row, goneId: string) {
   const round = seatingRound(ev);
@@ -478,7 +500,7 @@ async function back(db: Db, ev: Row, body: Row) {
   }
   switch (ev.phase) {
     case "seating":
-      // To the room discussion of the round before. The new tables are worked out again on the way forward.
+      // To the room discussion of the round before. The new tables are kept for the way forward.
       await step(db, ev, { phase: "room", round: ev.round - 1, round_ends_at: null });
       return;
     case "vote":
@@ -554,8 +576,7 @@ async function advance(db: Db, ev: Row, body: Row) {
         await step(db, ev, { phase: "finished", round_ends_at: null });
         return;
       }
-      await assignNextRound(db, ev, ev.round + 1);
-      await step(db, ev, { phase: "seating", round: ev.round + 1, round_ends_at: null });
+      await openSeating(db, ev);
       return;
     default:
       throw new ApiError("finished", "This event has finished");
@@ -864,7 +885,7 @@ async function suggest(db: Db, body: Row) {
   }
   // A host reads every suggestion before the room sees it.
   await must(db.from("topics").insert({ event_id: ev.id, text, status: "pending", source: "guest", guest_id: guest.id }).select("id"));
-  await notify(ev.code);
+  await notify(ev.code, "hosts");
   return { ok: true };
 }
 
@@ -889,7 +910,7 @@ async function vote(db: Db, body: Row) {
     const rows = wanted.map((topic_id) => ({ event_id: ev.id, round: ev.round, guest_id: guest.id, topic_id }));
     await must(db.from("topic_votes").upsert(rows, { onConflict: "event_id,round,guest_id,topic_id", ignoreDuplicates: true }).select("topic_id"));
   }
-  await notify(ev.code);
+  await notify(ev.code, "hosts");
   return { ok: true, mine: wanted };
 }
 
@@ -903,7 +924,7 @@ async function rate(db: Db, body: Row) {
   } else {
     await must(db.from("ratings").delete().eq("event_id", ev.id).eq("round", ev.round).eq("guest_id", guest.id).select("round"));
   }
-  await notify(ev.code);
+  await notify(ev.code, "hosts");
   return { ok: true };
 }
 

@@ -66,7 +66,7 @@ export function VoteBars({ vote, top = 3 }: { vote: VoteTally; top?: number }) {
 
 export function Screen() {
   const code = useMemo(eventCode, []);
-  const live = useLive<RoomView>(code, () => api("room", { code }));
+  const live = useLive<RoomView>(code, () => api("room", { code }), [], { hosts: true });
   const view = live.data;
   const { left, paused, running } = useTimer(view?.event);
   useRefreshAtZero(running, live.refresh);
