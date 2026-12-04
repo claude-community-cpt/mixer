@@ -1,8 +1,9 @@
 import { useMemo, useState } from "react";
 import { api, ApiError, eventCode, type EventInfo, type RoomTable, type RoundInfo } from "./api";
 import { BASE } from "./route";
-import { clock, useCountdown, useLive, useRefreshAtZero } from "./useLive";
+import { clock, useLive, useRefreshAtZero, useTimer } from "./useLive";
 import { joinUrl, RoomGrid, VoteBars, type VoteTally } from "./Screen";
+import { SLIDES } from "./slides";
 import { readSignups, type SignupRow } from "./signups";
 import { Brand } from "./Brand";
 
@@ -100,8 +101,8 @@ function Dashboard({ code, login, view, setView, refresh, stale, signOut }: {
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const { event, round } = view;
-  const left = useCountdown(event.endsAt, event.serverNow);
-  useRefreshAtZero(left, refresh);
+  const { left, paused, running } = useTimer(event);
+  useRefreshAtZero(running, refresh);
 
   async function call<T>(action: string, body: Record<string, unknown> = {}): Promise<T | null> {
     setBusy(true);
@@ -149,6 +150,28 @@ function Dashboard({ code, login, view, setView, refresh, stale, signOut }: {
     : event.phase === "room" ? "Lead the open discussion from the front. Move on when you're ready: the timer is only a guide."
     : "";
   const timed = event.phase === "vote" || event.phase === "table" || event.phase === "room";
+  // Where "back a step" goes from here.
+  const backTo =
+    event.phase === "seating" ? `the round ${r - 1} room discussion`
+    : event.phase === "vote" ? (r <= 1 ? "doors open" : `the round ${r} tables`)
+    : event.phase === "wheel" ? "the vote"
+    : event.phase === "table" ? "the wheel"
+    : event.phase === "room" ? "the table discussion"
+    : event.phase === "finished" && event.round > 0 ? `the round ${event.round} room discussion`
+    : "";
+  const backNote =
+    event.phase === "vote" ? "Voting closes without a result. Everyone's picks are kept for when it opens again."
+    : event.phase === "wheel" ? "Voting opens again with a fresh timer, and the top three are counted again when it closes."
+    : event.phase === "table" ? "The topic stays as it is. From the wheel you can spin again, pick another, or start the table discussion again."
+    : event.phase === "room" ? "The table timer starts again from the top. Ratings given so far are kept."
+    : event.phase === "seating" ? "Everyone's phone goes back to their last table. The new tables are given out again when you move on."
+    : "Phones go back to the last room discussion.";
+  const goBack = () => {
+    if (window.confirm?.(`Go back to ${backTo}?\n\n${backNote}`) ?? true) act("back", { fromPhase: event.phase, fromRound: event.round });
+  };
+  // A topic far enough ahead that the wheel adds nothing.
+  const [first, second] = round.top;
+  const runaway = !!first && (first.votes ?? 0) >= 3 && (first.votes ?? 0) >= 2 * (second?.votes ?? 0);
   const wide = useMemo(() => window.matchMedia("(min-width: 700px)").matches, []);
   const firstGroupEmpty = !view.topics.some((t) => t.status === "approved" && t.group === (event.phase === "lobby" ? 1 : r));
   const seatsShort = active.length > view.tableCount * event.tableSize;
@@ -173,7 +196,7 @@ function Dashboard({ code, login, view, setView, refresh, stale, signOut }: {
       <section className="panel">
         <div className="row between">
           <div>
-            <div className="phase">{phaseLabel}{timed && left != null ? ` · ${clock(left)} left` : ""}</div>
+            <div className="phase">{phaseLabel}{timed && left != null ? ` · ${clock(left)} ${paused ? "paused" : "left"}` : ""}</div>
             <p className="sub">
               {active.length} here · {view.tablesInUse} of {view.tableCount} tables in use · {event.tableSize} to a table
               {event.phase !== "lobby" ? ` · ${view.repeatPairs} pairs have met twice` : ""}
@@ -197,11 +220,25 @@ function Dashboard({ code, login, view, setView, refresh, stale, signOut }: {
           )}
         </div>
         {hint && <p className="sub">{hint}</p>}
-        {timed && (
-          <div className="row">
-            <span className="label">Timer</span>
-            <button type="button" disabled={busy} onClick={() => act("addTime", { seconds: 60 })}>Add a minute</button>
-            <button type="button" disabled={busy || (left ?? 0) <= 65} onClick={() => act("addTime", { seconds: -60 })}>Take a minute off</button>
+        {(timed || backTo || event.phase !== "lobby") && (
+          <div className="controls">
+            {timed && (
+              <div className="row">
+                <span className="label">Timer</span>
+                <button type="button" className={paused ? "primary" : ""} disabled={busy} onClick={() => act("timer", { op: paused ? "resume" : "pause" })}>{paused ? "Resume" : "Pause"}</button>
+                <button type="button" disabled={busy} onClick={() => act("timer", { op: "add", seconds: 60 })}>+1 min</button>
+                <button type="button" disabled={busy || (left ?? 0) <= 65} onClick={() => act("timer", { op: "add", seconds: -60 })}>−1 min</button>
+                <button type="button" disabled={busy} onClick={() => act("timer", { op: "restart" })}>Restart</button>
+              </div>
+            )}
+            <div className="row">
+              <span className="label">Step</span>
+              {backTo && <button type="button" disabled={busy} onClick={goBack}>← Back to {backTo}</button>}
+              {event.phase !== "lobby" && event.phase !== "finished" && (
+                <button type="button" disabled={busy} onClick={() => { if (window.confirm?.("End the event now? Phones show the closing screen and the keepsake card. You can still go back.") ?? true) act("finish"); }}>End the event now</button>
+              )}
+            </div>
+            {paused && <p className="fine">The timer is paused on every phone and on the big screen. Nothing moves on until you resume or press the next step.</p>}
           </div>
         )}
         {(event.phase === "lobby" || event.phase === "seating") && firstGroupEmpty && (
@@ -219,19 +256,36 @@ function Dashboard({ code, login, view, setView, refresh, stale, signOut }: {
         <section className="panel">
           <h2>Votes so far · {view.vote.voted} of {view.vote.of} have voted</h2>
           <VoteBars vote={view.vote} />
-          <p className="fine">Guests cannot see these counts on their phones. The big screen shows them.</p>
+          <div className="row">
+            <button type="button" disabled={busy || view.vote.options.every((o) => o.votes === 0)}
+              onClick={() => { if (window.confirm?.("End voting and go with the topic that has the most votes, without the wheel?") ?? true) act("pickTopic"); }}>
+              End voting and skip the wheel
+            </button>
+          </div>
+          <p className="fine">Guests cannot see these counts on their phones. The big screen shows them. Skipping the wheel takes the topic with the most votes.</p>
         </section>
       )}
       {event.phase === "wheel" && (
         <section className="panel">
-          <h2>{spun ? "The wheel chose" : "On the wheel"}</h2>
+          <h2>{spun ? (round.picked ? "You chose" : "The wheel chose") : "On the wheel"}</h2>
+          {!spun && runaway && (
+            <p className="warn">"{first.text}" is well ahead, with {first.votes} votes to {second?.votes ?? 0}. You can skip the wheel and go with it.</p>
+          )}
           <ol className="list plainlist">
             {round.top.map((t) => (
               <li key={t.id} className={spun && t.id === round.topicId ? "won" : ""}>
-                <span>{t.text}</span> <span className="sub">{t.votes} {t.votes === 1 ? "vote" : "votes"}</span>
+                <span>{t.text} <span className="sub">· {t.votes} {t.votes === 1 ? "vote" : "votes"}</span></span>
+                {!(spun && t.id === round.topicId) && (
+                  <button type="button" className="usethis" disabled={busy} onClick={() => act("pickTopic", { topicId: t.id })}>{spun ? "Use this instead" : "Use this, no wheel"}</button>
+                )}
               </li>
             ))}
           </ol>
+          <div className="row">
+            {!spun && <button type="button" disabled={busy} onClick={() => act("pickTopic")}>Skip the wheel: go with the top vote</button>}
+            {spun && <button type="button" disabled={busy} onClick={() => act("respin")}>{round.picked ? "Use the wheel after all" : "Clear it and spin again"}</button>}
+          </div>
+          <p className="fine">Picking a topic here shows it on the big screen and on every phone straight away, with no spin.</p>
         </section>
       )}
       {view.results.length > 0 && (
@@ -244,6 +298,8 @@ function Dashboard({ code, login, view, setView, refresh, stale, signOut }: {
           </ul>
         </section>
       )}
+
+      <SlidesPanel view={view} busy={busy} act={act} />
 
       <Topics view={view} busy={busy} act={act} />
 
@@ -260,6 +316,42 @@ function Dashboard({ code, login, view, setView, refresh, stale, signOut }: {
       {!event.practice && <Practice view={view} busy={busy} start={(guests) => call<{ practiceCode: string }>("practice", { guests })} />}
       <Danger view={view} busy={busy} act={act} />
     </main>
+  );
+}
+
+function SlidesPanel({ view, busy, act }: { view: HostView; busy: boolean; act: Act }) {
+  const now = view.event.slide ?? null;
+  const on = now != null;
+  const show = (index: number | null) => act("slide", { index });
+  const sets = [...new Set(SLIDES.map((s) => s.set))];
+  return (
+    <details className="panel" open={on || view.event.phase === "lobby" || view.event.phase === "finished"}>
+      <summary><h2>Big screen slides{on ? <span className="onair"> · showing {now + 1} of {SLIDES.length}</span> : ""}</h2></summary>
+      <p className="sub">
+        {on
+          ? `The big screen is showing "${SLIDES[now]?.title ?? "a slide"}" in place of the event. Phones are not affected, and timers keep running.`
+          : "For the welcome and the wrap-up. A slide takes the place of the event on the big screen until you go back to it. Phones are not affected."}
+      </p>
+      <div className="row">
+        {!on && <button type="button" className="primary" disabled={busy} onClick={() => show(0)}>Start the welcome slides</button>}
+        {on && <button type="button" disabled={busy || now <= 0} onClick={() => show(now - 1)}>← Previous</button>}
+        {on && <button type="button" className="primary" disabled={busy || now >= SLIDES.length - 1} onClick={() => show(now + 1)}>Next →</button>}
+        {on && <button type="button" disabled={busy} onClick={() => show(null)}>Back to the event screen</button>}
+      </div>
+      {sets.map((set) => (
+        <div key={set} className="stack tight">
+          <span className="label">{set}</span>
+          <ol className="slidelist">
+            {SLIDES.map((s, i) => s.set === set && (
+              <li key={s.id}>
+                <button type="button" className={now === i ? "on" : ""} aria-pressed={now === i} disabled={busy} onClick={() => show(i)}><b>{i + 1}</b>{s.title}</button>
+              </li>
+            ))}
+          </ol>
+        </div>
+      ))}
+      <p className="fine">The arrow keys on the big screen's own computer, or a clicker plugged into it, also step through the slides once they are up.</p>
+    </details>
   );
 }
 

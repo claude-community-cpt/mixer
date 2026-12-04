@@ -80,6 +80,13 @@ export function useCountdown(endsAt: string | null | undefined, serverNow: strin
   return left;
 }
 
+/** The timer of the current step: running, or held where a host paused it. */
+export function useTimer(event: { endsAt: string | null; pausedLeft?: number | null; serverNow: string } | undefined) {
+  const running = useCountdown(event?.endsAt, event?.serverNow);
+  const paused = event?.pausedLeft != null;
+  return { left: paused ? (event?.pausedLeft ?? null) : running, paused, running };
+}
+
 export function clock(seconds: number | null) {
   if (seconds == null) return "";
   const m = Math.floor(seconds / 60);

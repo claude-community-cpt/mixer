@@ -13,7 +13,9 @@
 //   finished
 // "vote" and "table" end by themselves when their time is up: the first
 // request after the deadline moves the event on (see tick), so every phone
-// follows whether or not its owner did anything.
+// follows whether or not its owner did anything. A host can pause a timer,
+// go back a step, or pick the topic without the wheel (see the host actions).
+// Separately, a host can put a slide on the big screen at any point.
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2.45.4";
 import {
   assignRound,
@@ -50,6 +52,8 @@ const MAX_TOPICS = 200;
 const MAX_SUGGESTIONS = 3;
 const MAX_BOTS = 120;
 const TOP_N = 3;
+const MAX_SLIDE = 40;
+const MAX_TIMER_SECONDS = 4 * 3600;
 const PIN_TRIES = 5;
 const PIN_LOCK_MINUTES = 5;
 const EXPERIENCE = ["daily", "regular", "occasional", "new"];
@@ -168,6 +172,10 @@ function eventPublic(ev: Row) {
     tableSize: ev.table_size,
     groupNames: Array.from({ length: ev.total_rounds }, (_, i) => groupName(ev, i + 1)),
     endsAt: ev.round_ends_at,
+    // Seconds left on a paused timer. While it is set there is no endsAt.
+    pausedLeft: ev.paused_left ?? null,
+    // The slide the big screen is showing in place of the event, if any.
+    slide: ev.slide ?? null,
     feedbackUrl: ev.feedback_url,
     cardLine: ev.card_line ?? null,
     practice: !!ev.practice_of,
@@ -191,6 +199,8 @@ function roundPublic(ev: Row, rounds: Row[], topics: Row[], withVotes: boolean) 
     topicId: row?.topic_id ?? null,
     topic: row?.topic_text ?? null,
     spunAt: row?.spun_at ?? null,
+    // A host chose the topic without the wheel.
+    picked: !!row?.picked,
   };
 }
 
@@ -334,8 +344,10 @@ async function replaceHost(db: Db, ev: Row, goneId: string) {
 
 /** Moves an event from one phase to the next only if nobody else already has. */
 async function step(db: Db, ev: Row, patch: Row): Promise<boolean> {
+  // A new phase never starts with the last one's paused timer.
+  const full = "phase" in patch ? { paused_left: null, ...patch } : patch;
   const rows = (await must(
-    db.from("events").update(patch).eq("id", ev.id).eq("phase", ev.phase).eq("round", ev.round).select("id"),
+    db.from("events").update(full).eq("id", ev.id).eq("phase", ev.phase).eq("round", ev.round).select("id"),
   )) as Row[];
   return rows.length > 0;
 }
@@ -386,6 +398,112 @@ async function spin(db: Db, ev: Row) {
 
 async function openRoom(db: Db, ev: Row, from: number) {
   await step(db, ev, { phase: "room", round_ends_at: inSeconds(from, ev.room_minutes * 60) });
+}
+
+/**
+ * Sets the round's topic without the wheel: the one a host names from the top
+ * three, or the one with the most votes. Works while voting is still open
+ * (voting closes first) and after a spin, to change the choice.
+ */
+async function pickTopic(db: Db, evIn: Row, body: Row) {
+  let ev = evIn;
+  if (ev.phase === "vote") {
+    await closeVote(db, ev);
+    ev = (await must(db.from("events").select("*").eq("id", ev.id).single())) as Row;
+  }
+  if (ev.phase !== "wheel") throw new ApiError("stale", "The topic can be picked once voting has opened, and until the table discussion starts", 409);
+  const row = (await must(db.from("rounds").select("*").eq("event_id", ev.id).eq("round", ev.round).maybeSingle())) as Row | null;
+  const ids = (row?.top_ids as string[]) ?? [];
+  if (!ids.length) throw new ApiError("no_topics", "There are no topics to pick from");
+  const pick = body.topicId == null ? ids[0] : clean(body.topicId, 64);
+  if (!ids.includes(pick)) throw new ApiError("bad_topic", "Pick one of the top topics");
+  const topic = (await must(db.from("topics").select("text").eq("id", pick).maybeSingle())) as Row | null;
+  // Dated in the past, so no page waits for a wheel that is not turning.
+  await must(
+    db.from("rounds").update({ topic_id: pick, topic_text: topic?.text ?? "", spun_at: new Date(Date.now() - 60_000).toISOString(), picked: true })
+      .eq("event_id", ev.id).eq("round", ev.round).select("round"),
+  );
+}
+
+/** Clears the wheel's choice so it can be spun again. */
+async function respin(db: Db, ev: Row) {
+  if (ev.phase !== "wheel") throw new ApiError("stale", "The wheel isn't up right now", 409);
+  await must(
+    db.from("rounds").update({ topic_id: null, topic_text: null, spun_at: null, picked: false }).eq("event_id", ev.id).eq("round", ev.round).select("round"),
+  );
+}
+
+/** What is on the clock for a timed phase, in seconds. */
+function phaseSeconds(ev: Row): number {
+  return ev.phase === "vote" ? ev.vote_seconds : (ev.phase === "table" ? ev.round_minutes : ev.room_minutes) * 60;
+}
+
+/** Pause, resume, restart or change the running timer. */
+async function timer(db: Db, evIn: Row, body: Row) {
+  // If the time has just run out, the event moves on first and the press is told so.
+  const ev = await tick(db, evIn);
+  if (ev.phase !== evIn.phase || ev.round !== evIn.round) throw new ApiError("stale", "The timer just ran out and the event moved on.", 409);
+  if (!["vote", "table", "room"].includes(ev.phase)) throw new ApiError("no_timer", "There's no timer in this step");
+  const paused = ev.paused_left != null;
+  const left = paused ? Number(ev.paused_left) : ev.round_ends_at ? Math.max(0, Math.ceil((new Date(ev.round_ends_at).getTime() - Date.now()) / 1000)) : 0;
+  const set = (seconds: number) => (paused ? { paused_left: seconds } : { round_ends_at: inSeconds(Date.now(), seconds), paused_left: null });
+  let patch: Row;
+  switch (body.op) {
+    case "pause":
+      if (paused) return;
+      patch = { round_ends_at: null, paused_left: left };
+      break;
+    case "resume":
+      if (!paused) return;
+      patch = { round_ends_at: inSeconds(Date.now(), Math.max(5, left)), paused_left: null };
+      break;
+    case "restart":
+      patch = set(phaseSeconds(ev));
+      break;
+    case "add": {
+      const seconds = intIn(body.seconds, -3600, 3600, "Pick a number of seconds");
+      patch = set(Math.min(MAX_TIMER_SECONDS, Math.max(5, left + seconds)));
+      break;
+    }
+    default:
+      throw new ApiError("bad_timer", "Unknown timer action");
+  }
+  await step(db, ev, patch);
+}
+
+/** Back one step, for when something was pressed too soon. Votes, ratings and tables are kept. */
+async function back(db: Db, ev: Row, body: Row) {
+  if (body.fromPhase !== ev.phase || Number(body.fromRound) !== ev.round) {
+    throw new ApiError("stale", "The event has already moved on. Check the screen and try again.", 409);
+  }
+  switch (ev.phase) {
+    case "seating":
+      // To the room discussion of the round before. The new tables are worked out again on the way forward.
+      await step(db, ev, { phase: "room", round: ev.round - 1, round_ends_at: null });
+      return;
+    case "vote":
+      // Voting closes without a result. Picks made so far are still there when it reopens.
+      await step(db, ev, ev.round <= 1 ? { phase: "lobby", round: 0, round_ends_at: null } : { phase: "seating", round_ends_at: null });
+      return;
+    case "wheel":
+      // Reopens the vote with a fresh timer. The top three are counted again when it closes.
+      if (await step(db, ev, { phase: "vote", round_ends_at: inSeconds(Date.now(), ev.vote_seconds) })) {
+        await must(db.from("rounds").delete().eq("event_id", ev.id).eq("round", ev.round).select("round"));
+      }
+      return;
+    case "table":
+      await step(db, ev, { phase: "wheel", round_ends_at: null });
+      return;
+    case "room":
+      await step(db, ev, { phase: "table", round_ends_at: inSeconds(Date.now(), ev.round_minutes * 60) });
+      return;
+    case "finished":
+      if (ev.round < 1) throw new ApiError("no_back", "There is no round to go back to");
+      await step(db, ev, { phase: "room", round_ends_at: null });
+      return;
+    default:
+      throw new ApiError("no_back", "This is the first step");
+  }
 }
 
 /**
@@ -1077,7 +1195,7 @@ async function resetEvent(db: Db, ev: Row) {
   await must(db.from("guests").delete().eq("event_id", ev.id).select("id"));
   await must(db.from("rounds").delete().eq("event_id", ev.id).select("round"));
   await must(db.from("topics").delete().eq("event_id", ev.id).eq("source", "guest").select("id"));
-  await must(db.from("events").update({ phase: "lobby", round: 0, round_ends_at: null, current_poll: null }).eq("id", ev.id).select("id"));
+  await must(db.from("events").update({ phase: "lobby", round: 0, round_ends_at: null, current_poll: null, paused_left: null, slide: null }).eq("id", ev.id).select("id"));
 }
 
 /** Makes (or remakes) the practice copy of an event: same settings and topics, short timers, pretend guests. */
@@ -1133,12 +1251,32 @@ async function host(db: Db, action: string, body: Row) {
     case "host.spin":
       await spin(db, ev);
       break;
-    case "host.addTime": {
-      // Adds or takes off time in the timed phases.
-      if (!ev.round_ends_at || !["vote", "table", "room"].includes(ev.phase)) throw new ApiError("no_timer", "There's no timer running");
-      const seconds = intIn(body.seconds, -3600, 3600, "Pick a number of seconds");
-      const ends = Math.max(Date.now() + 5000, new Date(ev.round_ends_at).getTime() + seconds * 1000);
-      await step(db, ev, { round_ends_at: new Date(ends).toISOString() });
+    case "host.back":
+      await back(db, ev, body);
+      break;
+    case "host.pickTopic":
+      await pickTopic(db, ev, body);
+      break;
+    case "host.respin":
+      await respin(db, ev);
+      break;
+    case "host.timer":
+      await timer(db, ev, body);
+      break;
+    case "host.addTime":
+      // The older name for adding or taking off time.
+      await timer(db, ev, { op: "add", seconds: body.seconds });
+      break;
+    case "host.finish":
+      // Ends the event from any step once round 1 has started. "Back" reopens the last round.
+      if (ev.phase === "finished") break;
+      if (ev.round < 1) throw new ApiError("not_started", "The event hasn't started yet");
+      await step(db, ev, { phase: "finished", round_ends_at: null });
+      break;
+    case "host.slide": {
+      // Puts one of the big screen's slides up, or takes them down again (null).
+      const slide = body.index == null ? null : intIn(body.index, 0, MAX_SLIDE, "That slide doesn't exist");
+      await must(db.from("events").update({ slide }).eq("id", ev.id).select("id"));
       break;
     }
     case "host.setSignups":

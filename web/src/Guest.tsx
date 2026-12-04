@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, eventCode, store, tableColor, type EventInfo, type RoundInfo, type Seat } from "./api";
-import { clock, useCountdown, useLive, useRefreshAtZero, useSpin } from "./useLive";
+import { clock, useLive, useRefreshAtZero, useSpin, useTimer } from "./useLive";
 import { Brand } from "./Brand";
 import { drawCard, stickerFor } from "./card";
 
@@ -10,7 +10,6 @@ type GuestView = {
   round: RoundInfo | null;
   table: null | { number: number; moved: boolean; iAmHost: boolean; host: string | null; mates: Seat[]; newFaces: number | null };
   topics: null | {
-    groups: { round: number; name: string; count: number }[];
     mine: { text: string; status: "approved" | "pending" | "hidden" }[];
     canSuggest: boolean;
   };
@@ -128,8 +127,8 @@ function Join({ code, onJoined }: { code: string; onJoined: (token: string) => v
 
 function Joined({ view, token, refresh }: { view: GuestView; token: string; refresh: () => void }) {
   const { event, me, table, round } = view;
-  const left = useCountdown(event.endsAt, event.serverNow);
-  useRefreshAtZero(left, refresh);
+  const { left, paused, running } = useTimer(event);
+  useRefreshAtZero(running, refresh);
   const spin = useSpin(round?.spunAt, event.serverNow);
   const steps = (
     <div className="steps" role="img" aria-label={`Round ${round?.number ?? 1} of ${event.totalRounds}`}>
@@ -146,7 +145,9 @@ function Joined({ view, token, refresh }: { view: GuestView; token: string; refr
     return <div className="stack">{steps}<h1>Nearly there, {me.name}</h1><p className="sub">Your table will show up here in a moment. If it doesn't, tell a host.</p></div>;
   }
 
-  const timer = left != null && <span className={"timer" + (left === 0 ? " done" : "")}>{clock(left)}</span>;
+  const timer = left != null && (
+    <span className={"timer" + (left === 0 && !paused ? " done" : "") + (paused ? " paused" : "")}>{clock(left)}{paused && <small> paused</small>}</span>
+  );
   const head = (label: string) => (
     <div className="row between">
       <span className="label">{label}</span>
@@ -155,7 +156,6 @@ function Joined({ view, token, refresh }: { view: GuestView; token: string; refr
   );
   const number = <div className="bignum" style={{ color: tableColor(table.number) }}>{table.number}</div>;
   const small = <p className="tableline">Your table: <strong style={{ color: tableColor(table.number) }}>{table.number}</strong></p>;
-  const nextGroup = event.groupNames[round.number] ?? "";
   const topicCard = round.topic && (
     <div className="card topic">
       <span className="label">This round's topic</span>
@@ -172,7 +172,6 @@ function Joined({ view, token, refresh }: { view: GuestView; token: string; refr
         {number}
         <p className="sub">Grab a coffee and find your table. We start after the welcome, and your table changes each round.</p>
         <Mates table={table} />
-        <Topics view={view} token={token} refresh={refresh} />
       </div>
     );
   }
@@ -186,8 +185,7 @@ function Joined({ view, token, refresh }: { view: GuestView; token: string; refr
           <p className="sub">{table.newFaces === table.mates.length ? "Everyone at this table is new to you." : `${table.newFaces} new ${table.newFaces === 1 ? "face" : "faces"} at this table.`}</p>
         )}
         <Mates table={table} />
-        <p className="sub">Coming up: a vote on the {round.group.toLowerCase()} topics.</p>
-        <Topics view={view} token={token} refresh={refresh} />
+        <p className="sub">Take a seat and say hello. The vote opens on this page in a moment.</p>
       </div>
     );
   }
@@ -195,7 +193,7 @@ function Joined({ view, token, refresh }: { view: GuestView; token: string; refr
     return (
       <div className="stack">
         {steps}
-        {head(`Round ${round.number} · the ${round.group.toLowerCase()} one`)}
+        {head(`Round ${round.number} of ${event.totalRounds} · vote`)}
         {table.moved && <p className="warn">Your table is now {table.number}. We moved a few people so every table is full.</p>}
         <Ballot key={round.number} vote={view.vote} token={token} />
         {small}
@@ -255,7 +253,7 @@ function Joined({ view, token, refresh }: { view: GuestView; token: string; refr
       {view.rating && <Rating key={round.number} mine={view.rating.mine} token={token} />}
       <p className="sub">
         {round.number < event.totalRounds
-          ? `Next up is round ${round.number + 1}${nextGroup ? `, the ${nextGroup.toLowerCase()} one` : ""}, at a new table.`
+          ? `Next up is round ${round.number + 1}, at a new table.`
           : "That was the last round. Stay where you are for the wrap-up."}
       </p>
       {round.number < event.totalRounds && <Topics view={view} token={token} refresh={refresh} />}
@@ -281,7 +279,7 @@ function Topics({ view, token, refresh }: { view: GuestView; token: string; refr
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const topics = view.topics;
-  if (!topics) return null;
+  if (!topics || (!topics.canSuggest && topics.mine.length === 0)) return null;
   const status = { pending: "waiting for a host to read it", approved: "added to the list", hidden: "not added this time" };
   async function send(e: React.FormEvent) {
     e.preventDefault();
@@ -300,10 +298,6 @@ function Topics({ view, token, refresh }: { view: GuestView; token: string; refr
   }
   return (
     <div className="card">
-      <span className="label">Topics to vote on</span>
-      <div className="chips">
-        {topics.groups.map((g) => <span className="chip plain" key={g.round}>{g.name} · {g.count}</span>)}
-      </div>
       {topics.mine.length > 0 && (
         <ul className="mine">
           {topics.mine.map((t, i) => <li key={i}>"{t.text}" <span className="fine">{status[t.status]}</span></li>)}
@@ -311,7 +305,7 @@ function Topics({ view, token, refresh }: { view: GuestView; token: string; refr
       )}
       {topics.canSuggest && (
         <form className="stack tight" onSubmit={send}>
-          <label className="label" htmlFor="topic">Suggest a topic</label>
+          <label className="label" htmlFor="topic">Suggest a topic for a later round</label>
           <div className="row">
             <input id="topic" value={text} maxLength={120} placeholder="Your question" onChange={(e) => setText(e.target.value)} />
             <button type="submit" disabled={busy || text.trim().length < 5}>Send</button>

@@ -63,6 +63,10 @@ export type EventInfo = {
   groupNames: string[];
   /** When the running timer ends (voting, table or room discussion). */
   endsAt: string | null;
+  /** Seconds left on a paused timer. While it is set there is no endsAt. */
+  pausedLeft?: number | null;
+  /** The slide the big screen is showing in place of the event, if any. */
+  slide?: number | null;
   feedbackUrl: string | null;
   cardLine: string | null;
   practice: boolean;
@@ -77,6 +81,8 @@ export type RoundInfo = {
   topicId: string | null;
   topic: string | null;
   spunAt: string | null;
+  /** A host chose the topic without the wheel. */
+  picked?: boolean;
 };
 
 export type Seat = { name: string; host: boolean };

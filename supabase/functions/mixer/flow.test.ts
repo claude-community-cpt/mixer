@@ -93,3 +93,156 @@ test("the automatic delete date can be set, changed and turned off", async () =>
   state = await host("wipe", { confirm: "DELETE" });
   expect(state.purgeAt).toBeNull();
 });
+
+test("a host can pause the timer, go back, skip the wheel, end early and show slides", async () => {
+  const { db, call, jump } = await setUp("ctl", "1234", "host@example.com");
+  const host = (action: string, body = {}) => call("host." + action, { code: "ctl", pin: "1234", email: "host@example.com", ...body });
+  await host("setup", { tableCount: 4, voteSeconds: 60, roundMinutes: 20, roomMinutes: 10 });
+  for (const group of [1, 2, 3]) {
+    for (const n of [1, 2, 3, 4]) await host("addTopic", { group, text: `Topic ${group}.${n}` });
+  }
+  const tokens: string[] = [];
+  for (let i = 0; i < 14; i++) tokens.push((await call("join", { code: "ctl", name: `Guest ${i + 1}` })).token);
+  await expect(host("back", { fromPhase: "lobby", fromRound: 0 })).rejects.toThrow("first step");
+  await expect(host("timer", { op: "pause" })).rejects.toThrow("no timer");
+  await expect(host("finish")).rejects.toThrow("hasn't started");
+
+  // ----- slides: any step, and they never move the event -----
+  let state = await host("slide", { index: 2 });
+  expect(state.event.slide).toBe(2);
+  expect((await call("room", { code: "ctl" })).event.slide).toBe(2);
+  expect(state.event.phase).toBe("lobby");
+  await expect(host("slide", { index: 999 })).rejects.toThrow("slide");
+  state = await host("slide", { index: null });
+  expect(state.event.slide).toBeNull();
+
+  // ----- pausing the vote -----
+  state = await host("advance", { fromPhase: "lobby", fromRound: 0 });
+  const ballot = (await call("view", { token: tokens[0] })).vote.options;
+  await call("vote", { token: tokens[0], topicIds: [ballot[1].id] });
+  await call("vote", { token: tokens[1], topicIds: [ballot[1].id, ballot[2].id] });
+  await call("vote", { token: tokens[2], topicIds: [ballot[1].id] });
+  await jump(40);
+  state = await host("timer", { op: "pause" });
+  expect(state.event.endsAt).toBeNull();
+  expect(state.event.pausedLeft).toBeGreaterThan(37);
+  expect(state.event.pausedLeft).toBeLessThanOrEqual(40);
+  expect((await call("view", { token: tokens[0] })).event.pausedLeft).toBe(state.event.pausedLeft);
+  // A paused vote stays open however long the room takes, and guests can still vote.
+  await call("vote", { token: tokens[3], topicIds: [ballot[0].id] });
+  expect((await host("state")).event.phase).toBe("vote");
+  state = await host("timer", { op: "add", seconds: 60 });
+  expect(state.event.pausedLeft).toBeGreaterThan(97);
+  state = await host("timer", { op: "restart" });
+  expect(state.event.pausedLeft).toBe(60);
+  state = await host("timer", { op: "resume" });
+  expect(state.event.pausedLeft).toBeNull();
+  expect(new Date(state.event.endsAt).getTime() - Date.now()).toBeGreaterThan(55_000);
+  // The older button still works.
+  state = await host("addTime", { seconds: 60 });
+  expect(new Date(state.event.endsAt).getTime() - Date.now()).toBeGreaterThan(115_000);
+
+  // ----- back from the vote, and in again: nobody's picks are lost -----
+  state = await host("back", { fromPhase: "vote", fromRound: 1 });
+  expect(state.event.phase).toBe("lobby");
+  expect(state.event.round).toBe(0);
+  expect((await call("view", { token: tokens[0] })).table.number).toBeGreaterThan(0);
+  state = await host("advance", { fromPhase: "lobby", fromRound: 0 });
+  expect(state.vote.voted).toBe(4);
+  expect((await call("view", { token: tokens[1] })).vote.mine.length).toBe(2);
+
+  // ----- close the vote, reopen it, close it again -----
+  state = await host("advance", { fromPhase: "vote", fromRound: 1 });
+  expect(state.round.top[0].id).toBe(ballot[1].id);
+  state = await host("spin");
+  expect(state.round.topic).toBeTruthy();
+  state = await host("back", { fromPhase: "wheel", fromRound: 1 });
+  expect(state.event.phase).toBe("vote");
+  expect(state.round.topic).toBeNull();
+  expect(state.vote.voted).toBe(4);
+  for (const t of tokens.slice(4, 9)) await call("vote", { token: t, topicIds: [ballot[3].id] });
+
+  // ----- skip the wheel straight from the vote: the leader wins -----
+  state = await host("pickTopic");
+  expect(state.event.phase).toBe("wheel");
+  expect(state.round.top[0].id).toBe(ballot[3].id);
+  expect(state.round.topicId).toBe(ballot[3].id);
+  expect(state.round.picked).toBe(true);
+  // No phone waits for a wheel that is not turning.
+  expect(Date.now() - new Date(state.round.spunAt).getTime()).toBeGreaterThan(30_000);
+  // The host can name another of the top three, but nothing from outside them.
+  state = await host("pickTopic", { topicId: state.round.top[1].id });
+  expect(state.round.topicId).toBe(state.round.top[1].id);
+  const outsider = ballot.find((b: Any) => !state.round.top.some((t: Any) => t.id === b.id));
+  await expect(host("pickTopic", { topicId: outsider.id })).rejects.toThrow("top topics");
+  // Or clear the choice and spin after all.
+  state = await host("respin");
+  expect(state.round.topic).toBeNull();
+  expect(state.round.picked).toBe(false);
+  await expect(host("advance", { fromPhase: "wheel", fromRound: 1 })).rejects.toThrow("Spin");
+  state = await host("spin");
+  const topic = state.round.topic;
+  expect(topic).toBeTruthy();
+
+  // ----- table discussion: pause across the deadline, back and forward -----
+  state = await host("advance", { fromPhase: "wheel", fromRound: 1 });
+  state = await host("timer", { op: "pause" });
+  const held = state.event.pausedLeft;
+  expect(held).toBeGreaterThan(19 * 60);
+  await jump(0); // no running timer to move, so this changes nothing
+  expect((await call("view", { token: tokens[0] })).event.phase).toBe("table");
+  state = await host("back", { fromPhase: "table", fromRound: 1 });
+  expect(state.event.phase).toBe("wheel");
+  expect(state.event.pausedLeft).toBeNull();
+  expect(state.round.topic).toBe(topic);
+  state = await host("advance", { fromPhase: "wheel", fromRound: 1 });
+  expect(state.event.pausedLeft).toBeNull();
+  expect(state.event.endsAt).toBeTruthy();
+  // The timer running out while a host reaches for pause: the event moves on, and the press says so.
+  await jump(0);
+  await expect(host("timer", { op: "pause" })).rejects.toThrow("moved on");
+  state = await host("state");
+  expect(state.event.phase).toBe("room");
+
+  // ----- room discussion: back to the tables keeps the ratings -----
+  await call("rate", { token: tokens[0], up: true });
+  state = await host("back", { fromPhase: "room", fromRound: 1 });
+  expect(state.event.phase).toBe("table");
+  state = await host("advance", { fromPhase: "table", fromRound: 1 });
+  expect(state.results[0].up).toBe(1);
+
+  // ----- new tables, back to the room, forward again -----
+  state = await host("advance", { fromPhase: "room", fromRound: 1 });
+  expect(state.event.phase).toBe("seating");
+  const tablesBefore = JSON.stringify(state.room);
+  state = await host("back", { fromPhase: "seating", fromRound: 2 });
+  expect(state.event.phase).toBe("room");
+  expect(state.event.round).toBe(1);
+  expect(state.round.topic).toBe(topic);
+  state = await host("advance", { fromPhase: "room", fromRound: 1 });
+  expect(state.event.round).toBe(2);
+  expect(JSON.stringify(state.room)).toBe(tablesBefore);
+  // A press meant for a step that has gone is refused, in both directions.
+  await expect(host("back", { fromPhase: "room", fromRound: 1 })).rejects.toThrow("moved on");
+
+  // ----- ending early, and changing your mind -----
+  state = await host("advance", { fromPhase: "seating", fromRound: 2 });
+  state = await host("finish");
+  expect(state.event.phase).toBe("finished");
+  expect((await call("view", { token: tokens[0] })).event.phase).toBe("finished");
+  state = await host("back", { fromPhase: "finished", fromRound: 2 });
+  expect(state.event.phase).toBe("room");
+  expect(state.event.round).toBe(2);
+  state = await host("back", { fromPhase: "room", fromRound: 2 });
+  state = await host("back", { fromPhase: "table", fromRound: 2 });
+  state = await host("back", { fromPhase: "wheel", fromRound: 2 });
+  expect(state.event.phase).toBe("vote");
+  expect(db.data.rounds.filter((r) => r.round === 2).length).toBe(0);
+
+  // A reset clears a slide and a paused timer along with everything else.
+  await host("slide", { index: 1 });
+  await host("timer", { op: "pause" });
+  state = await host("reset", { confirm: "RESET" });
+  expect(state.event.slide).toBeNull();
+  expect(state.event.pausedLeft).toBeNull();
+});
