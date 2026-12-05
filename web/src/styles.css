@@ -345,7 +345,10 @@ ul.mine { list-style: none; margin: 0; padding: 0; display: flex; flex-direction
   .flip i:nth-child(1) { opacity: 1; }
 }
 @media (max-width: 720px) {
-  .slidegrid, .cards3, .roundsteps { grid-template-columns: minmax(0, 1fr); }
+  .slidegrid, .slidegrid.scanning, .cards3, .roundsteps { grid-template-columns: minmax(0, 1fr); }
+  .scans { gap: 6vw; }
+  .scanme .qr { width: min(34vw, 180px); }
+  .scanme strong { font-size: 1.3em; }
   .slide .mega { font-size: 2.6em; }
   .slide .big { font-size: 1.8em; }
   .slide .lead { font-size: 1.2em; }
