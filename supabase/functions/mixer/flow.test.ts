@@ -322,3 +322,22 @@ test("with the wheel off and one vote each, the top vote is the topic as soon as
   state = await host("advance", { fromPhase: "vote", fromRound: 3 });
   expect(state.round.topic).toMatch(/^Topic 3\./);
 });
+
+test("an event's own join links come back with it, and only https ones are kept", async () => {
+  const { call } = await setUp("jl", "1234", "host@example.com");
+  const host = (action: string, body = {}) => call("host." + action, { code: "jl", pin: "1234", email: "host@example.com", ...body });
+  let state = await host("setup", {});
+  expect(state.event.joinLinks).toEqual([]);
+  state = await host("setup", {
+    joinLinks: [
+      { label: "WhatsApp", note: "Announcements", url: "https://chat.example.com/abc" },
+      { label: "Discord", note: "Discussion", url: "https://discord.example.com/xyz" },
+      { label: "Nope", url: "javascript:alert(1)" },
+      { url: "https://example.com/no-label" },
+    ],
+  });
+  expect(state.event.joinLinks).toEqual([
+    { label: "WhatsApp", note: "Announcements", url: "https://chat.example.com/abc" },
+    { label: "Discord", note: "Discussion", url: "https://discord.example.com/xyz" },
+  ]);
+});
