@@ -56,9 +56,13 @@ export function Slide({ index, event, url }: { index: number; event: EventInfo; 
             <Rise i={0}><span className="label">Welcome to</span></Rise>
             <Rise i={1}><h2 className="mega">{name}</h2></Rise>
             {event.cardLine && <Rise i={2}><p className="lead">{event.cardLine}</p></Rise>}
-            <Rise i={3}><p className="sub">Grab a coffee and find your table. We'll start in a moment.</p></Rise>
+            <Rise i={3}><p className="sub">Scan the code and sign in with your first name and the email you registered with. Then grab a coffee and find your table. We'll start soon.</p></Rise>
           </div>
-          <Art name="coffee" className="hero-art" />
+          <div className="stack center scanhere">
+            <Qr url={url} size={320} />
+            <strong>Scan to get your table</strong>
+            <span className="url">{url.replace(/^https?:\/\//, "")}</span>
+          </div>
         </div>
       );
       break;
