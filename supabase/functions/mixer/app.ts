@@ -7,7 +7,8 @@
 //   lobby    doors open: guests sign in, get their round 1 table, suggest topics
 //   seating  new tables are out for this round
 //   vote     the room votes on this round's group of topics (timed)
-//   wheel    voting is closed, the top three are on the wheel
+//   wheel    voting is closed, the top three are on the wheel (or, with the
+//            wheel switched off for the event, the top vote is the topic)
 //   table    table discussion on the chosen topic (timed)
 //   room     open discussion with the whole room, optional thumbs up or down
 //   finished
@@ -175,6 +176,8 @@ function eventPublic(ev: Row) {
     roomMinutes: ev.room_minutes,
     voteSeconds: ev.vote_seconds,
     votesEach: ev.votes_each,
+    // False when the event runs without the wheel: the top vote is the topic.
+    wheel: ev.wheel !== false,
     tableSize: ev.table_size,
     groupNames: Array.from({ length: ev.total_rounds }, (_, i) => groupName(ev, i + 1)),
     endsAt: ev.round_ends_at,
@@ -384,7 +387,10 @@ async function startVote(db: Db, ev: Row, round: number) {
   await step(db, ev, { phase: "vote", round, round_ends_at: inSeconds(Date.now(), ev.vote_seconds) });
 }
 
-/** Counts the votes and puts the top three on the wheel. Safe to call from several requests at once. */
+/**
+ * Counts the votes and keeps the top three. With the wheel on they go on the
+ * wheel; with it off the first of them is the topic. Safe to call from several requests at once.
+ */
 async function closeVote(db: Db, ev: Row) {
   const [topics, votes] = await Promise.all([loadTopics(db, ev.id), loadVotes(db, ev.id, ev.round)]);
   const counts = new Map<string, number>();
@@ -402,6 +408,18 @@ async function closeVote(db: Db, ev: Row) {
       { onConflict: "event_id,round", ignoreDuplicates: true },
     ).select("round"),
   );
+  // With the wheel switched off, the topic with the most votes is the round's topic straight away.
+  if (ev.wheel === false) {
+    const row = (await must(db.from("rounds").select("*").eq("event_id", ev.id).eq("round", ev.round).maybeSingle())) as Row | null;
+    const pick = ((row?.top_ids as string[]) ?? [])[0];
+    if (pick && !row!.spun_at) {
+      const topic = (await must(db.from("topics").select("text").eq("id", pick).maybeSingle())) as Row | null;
+      await must(
+        db.from("rounds").update({ topic_id: pick, topic_text: topic?.text ?? "", spun_at: new Date(Date.now() - 60_000).toISOString(), picked: true })
+          .eq("event_id", ev.id).eq("round", ev.round).is("spun_at", null).select("round"),
+      );
+    }
+  }
   await step(db, ev, { phase: "wheel", round_ends_at: null });
 }
 
@@ -1170,6 +1188,7 @@ async function setup(db: Db, ev: Row, body: Row) {
   if (body.roomMinutes != null) patch.room_minutes = intIn(body.roomMinutes, 1, 60, "Room discussion must be 1 to 60 minutes");
   if (body.voteSeconds != null) patch.vote_seconds = intIn(body.voteSeconds, 15, 900, "Voting must be 15 seconds to 15 minutes");
   if (body.votesEach != null) patch.votes_each = intIn(body.votesEach, 1, 5, "Votes per person must be 1 to 5");
+  if (typeof body.wheel === "boolean") patch.wheel = body.wheel;
   if (body.tableSize != null) patch.table_size = intIn(body.tableSize, 2, 12, "People per table must be 2 to 12");
   if (Array.isArray(body.groupNames)) patch.group_names = (body.groupNames as unknown[]).slice(0, 8).map((g) => clean(g, 30));
   if (body.feedbackUrl != null) {
@@ -1244,6 +1263,7 @@ async function startPractice(db: Db, ev: Row, body: Row) {
       room_minutes: 1,
       vote_seconds: 45,
       votes_each: ev.votes_each,
+      wheel: ev.wheel !== false,
       table_size: ev.table_size,
       group_names: ev.group_names,
       feedback_url: ev.feedback_url,

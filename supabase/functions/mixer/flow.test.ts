@@ -262,3 +262,63 @@ test("the awkward morning: a full room, no votes, ties, two hosts at once, peopl
   }
   expect(lines.filter((l) => l.startsWith("ok")).length).toBeGreaterThan(50);
 });
+
+test("with the wheel off and one vote each, the top vote is the topic as soon as voting closes", async () => {
+  const { call, jump } = await setUp("nw", "1234", "host@example.com");
+  const host = (action: string, body = {}) => call("host." + action, { code: "nw", pin: "1234", email: "host@example.com", ...body });
+  let state = await host("setup", { tableCount: 3, voteSeconds: 60, votesEach: 1, wheel: false });
+  expect(state.event.wheel).toBe(false);
+  for (const group of [1, 2, 3]) {
+    for (const n of [1, 2, 3, 4]) await host("addTopic", { group, text: `Topic ${group}.${n}` });
+  }
+  const tokens: string[] = [];
+  for (let i = 0; i < 12; i++) tokens.push((await call("join", { code: "nw", name: `Guest ${i + 1}` })).token);
+
+  // One vote each: a second pick is refused, and a changed mind replaces the first.
+  state = await host("advance", { fromPhase: "lobby", fromRound: 0 });
+  const ballot = (await call("view", { token: tokens[0] })).vote;
+  expect(ballot.max).toBe(1);
+  await expect(call("vote", { token: tokens[0], topicIds: [ballot.options[0].id, ballot.options[1].id] })).rejects.toThrow();
+  await call("vote", { token: tokens[0], topicIds: [ballot.options[0].id] });
+  await call("vote", { token: tokens[0], topicIds: [ballot.options[2].id] });
+  for (const t of tokens.slice(1, 7)) await call("vote", { token: t, topicIds: [ballot.options[2].id] });
+  for (const t of tokens.slice(7, 10)) await call("vote", { token: t, topicIds: [ballot.options[1].id] });
+
+  // The host ends the vote: the topic is set with no spin, and the tables can start.
+  state = await host("advance", { fromPhase: "vote", fromRound: 1 });
+  expect(state.event.phase).toBe("wheel");
+  expect(state.round.topic).toBe("Topic 1.3");
+  expect(state.round.picked).toBe(true);
+  expect(state.round.top[0].votes).toBe(7);
+  expect((await call("view", { token: tokens[3] })).round.topic).toBe("Topic 1.3");
+  expect((await call("room", { code: "nw" })).round.topic).toBe("Topic 1.3");
+  // The host can still swap to another of the top three.
+  state = await host("pickTopic", { topicId: state.round.top[1].id });
+  expect(state.round.topic).toBe("Topic 1.2");
+  // Back to the vote and forward again counts afresh.
+  state = await host("back", { fromPhase: "wheel", fromRound: 1 });
+  expect(state.event.phase).toBe("vote");
+  expect(state.round.topic).toBeNull();
+  state = await host("advance", { fromPhase: "vote", fromRound: 1 });
+  expect(state.round.topic).toBe("Topic 1.3");
+  state = await host("advance", { fromPhase: "wheel", fromRound: 1 });
+  expect(state.event.phase).toBe("table");
+
+  // Round 2: the vote runs out by itself and a guest's phone finds the topic chosen.
+  await host("advance", { fromPhase: "table", fromRound: 1 });
+  await host("advance", { fromPhase: "room", fromRound: 1 });
+  state = await host("advance", { fromPhase: "seating", fromRound: 2 });
+  const second = (await call("view", { token: tokens[0] })).vote.options;
+  await call("vote", { token: tokens[5], topicIds: [second[3].id] });
+  await jump(0);
+  const seen = await call("view", { token: tokens[2] });
+  expect(seen.event.phase).toBe("wheel");
+  expect(seen.round.topic).toBe("Topic 2.4");
+  // Nobody voting still gives a topic.
+  state = await host("advance", { fromPhase: "wheel", fromRound: 2 });
+  await host("advance", { fromPhase: "table", fromRound: 2 });
+  await host("advance", { fromPhase: "room", fromRound: 2 });
+  await host("advance", { fromPhase: "seating", fromRound: 3 });
+  state = await host("advance", { fromPhase: "vote", fromRound: 3 });
+  expect(state.round.topic).toMatch(/^Topic 3\./);
+});
