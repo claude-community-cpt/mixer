@@ -54,6 +54,9 @@ const MAX_SUGGESTIONS = 3;
 const MAX_BOTS = 120;
 const TOP_N = 3;
 const MAX_SLIDE = 40;
+// The first wrap-up slide, "Ask us anything" (see SLIDES in web/src/slides.tsx).
+// Finishing the event puts it on the big screen, so the room goes straight to the wrap-up.
+const WRAP_UP_SLIDE = 9;
 const MAX_TIMER_SECONDS = 4 * 3600;
 const PIN_TRIES = 5;
 const PIN_LOCK_MINUTES = 5;
@@ -612,7 +615,7 @@ async function advance(db: Db, ev: Row, body: Row) {
       return openRoom(db, ev, Date.now());
     case "room":
       if (ev.round >= ev.total_rounds) {
-        await step(db, ev, { phase: "finished", round_ends_at: null });
+        await step(db, ev, { phase: "finished", round_ends_at: null, slide: WRAP_UP_SLIDE });
         return;
       }
       await openSeating(db, ev);
@@ -1335,7 +1338,7 @@ async function host(db: Db, action: string, body: Row) {
       // Ends the event from any step once round 1 has started. "Back" reopens the last round.
       if (ev.phase === "finished") break;
       if (ev.round < 1) throw new ApiError("not_started", "The event hasn't started yet");
-      await step(db, ev, { phase: "finished", round_ends_at: null });
+      await step(db, ev, { phase: "finished", round_ends_at: null, slide: WRAP_UP_SLIDE });
       break;
     case "host.slide": {
       // Puts one of the big screen's slides up, or takes them down again (null).
