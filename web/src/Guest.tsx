@@ -168,9 +168,10 @@ function Joined({ view, token, refresh }: { view: GuestView; token: string; refr
       <div className="stack">
         {steps}
         <h1>You're in, {me.name}</h1>
+        <p className="soon" role="status">The event will start soon!</p>
         {head("Round 1 · your table")}
         {number}
-        <p className="sub">Grab a coffee and find your table. We start after the welcome, and your table changes each round.</p>
+        <p className="sub">Grab a coffee and find your table. Keep this page open: it changes by itself when we start, and your table changes each round.</p>
         <Mates table={table} />
       </div>
     );

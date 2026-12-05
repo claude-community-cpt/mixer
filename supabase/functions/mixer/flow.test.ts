@@ -232,9 +232,12 @@ test("a host can pause the timer, go back, skip the wheel, end early and show sl
   state = await host("advance", { fromPhase: "seating", fromRound: 2 });
   state = await host("finish");
   expect(state.event.phase).toBe("finished");
+  // Finishing puts the first wrap-up slide on the big screen; going back takes it down.
+  expect(state.event.slide).toBe(9);
   expect((await call("view", { token: tokens[0] })).event.phase).toBe("finished");
   state = await host("back", { fromPhase: "finished", fromRound: 2 });
   expect(state.event.phase).toBe("room");
+  expect(state.event.slide).toBeNull();
   expect(state.event.round).toBe(2);
   state = await host("back", { fromPhase: "room", fromRound: 2 });
   state = await host("back", { fromPhase: "table", fromRound: 2 });

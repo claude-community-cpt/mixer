@@ -149,7 +149,7 @@ function Dashboard({ code, login, view, setView, refresh, stale, signOut }: {
     : event.phase === "vote" ? (noWheel ? "Voting also ends by itself when the time is up. The topic with the most votes is the round's topic." : "Voting also ends by itself when the time is up, and every phone moves on.")
     : event.phase === "wheel" ? (spun ? `The topic is "${round.topic}".${noWheel ? " Read it out, then start the tables." : ""}` : noWheel ? "There are no topics to choose from. Go back and add one under Topics." : "The top three are on the big screen. Spin when the room is watching.")
     : event.phase === "table" ? "The room discussion opens by itself when the time is up."
-    : event.phase === "room" ? "Lead the open discussion from the front. Move on when you're ready: the timer is only a guide."
+    : event.phase === "room" ? (r < event.totalRounds ? "Lead the open discussion from the front. Move on when you're ready: the timer is only a guide." : "Lead the open discussion from the front. Finishing puts the \"Ask us anything\" slide on the big screen, and phones show everyone's card.")
     : "";
   const timed = event.phase === "vote" || event.phase === "table" || event.phase === "room";
   // Where "back a step" goes from here.
