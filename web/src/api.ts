@@ -15,18 +15,31 @@ export class ApiError extends Error {
   }
 }
 
+// A request that has had no answer for this long is given up on. On a busy
+// venue network a request can stall without failing, and a page that waited
+// for it for ever would stop updating until someone reloaded it.
+const TIMEOUT_MS = 15000;
+
 export async function api<T = unknown>(action: string, body: Record<string, unknown> = {}): Promise<T> {
-  let res: Response;
+  const gate = new AbortController();
+  const timer = setTimeout(() => gate.abort(), TIMEOUT_MS);
+  let json: { data?: unknown; error?: { code?: string; message?: string } } | null;
   try {
-    res = await fetch(ENDPOINT, {
+    const res = await fetch(ENDPOINT, {
       method: "POST",
       headers: { "Content-Type": "application/json", apikey: KEY },
       body: JSON.stringify({ action, ...body }),
+      signal: gate.signal,
+    });
+    json = await res.json().catch((e) => {
+      if (gate.signal.aborted) throw e;
+      return null;
     });
   } catch {
     throw new ApiError("offline", "Can't reach the server. Check your connection.");
+  } finally {
+    clearTimeout(timer);
   }
-  const json = await res.json().catch(() => null);
   if (!json || json.error) {
     throw new ApiError(json?.error?.code ?? "server", json?.error?.message ?? "Something went wrong. Please try again.");
   }

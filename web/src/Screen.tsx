@@ -39,7 +39,7 @@ export function RoomGrid({ tables }: { tables: RoomTable[] }) {
             <span className="count">{t.guests.length}</span>
           </header>
           <div className="chips">
-            {t.guests.map((g) => <span className={"chip" + (g.host ? " hosting" : "")} key={g.name}>{g.name}{g.host ? <span className="hosttag"> · host</span> : ""}</span>)}
+            {t.guests.map((g, i) => <span className={"chip" + (g.host ? " hosting" : "")} key={`${i}:${g.name}`}>{g.name}{g.host ? <span className="hosttag"> · host</span> : ""}</span>)}
           </div>
         </section>
       ))}
