@@ -61,8 +61,11 @@ export function useLive<T>(code: string, load: (() => Promise<T>) | null, deps: 
     };
     const channel = supabase.channel(`event:${code}`).on("broadcast", { event: "changed" }, ping).subscribe();
     const hosts = opts.hosts ? supabase.channel(`event:${code}:hosts`).on("broadcast", { event: "changed" }, ping).subscribe() : null;
+    // Phones only poll while they are being looked at. The big screen and the
+    // host page always do: a projector's browser can count as hidden (covered
+    // by another window, or on a second display) while the room is watching it.
     const timer = setInterval(() => {
-      if (document.visibilityState === "visible") refresh();
+      if (!opts.calm || document.visibilityState === "visible") refresh();
     }, opts.calm ? 10000 + Math.random() * 4000 : 8000);
     const onVisible = () => document.visibilityState === "visible" && refresh();
     document.addEventListener("visibilitychange", onVisible);
