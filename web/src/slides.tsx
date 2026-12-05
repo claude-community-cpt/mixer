@@ -3,6 +3,8 @@
 // host page. The event carries on underneath and phones are not affected.
 import type { EventInfo } from "./api";
 import { Qr } from "./Qr";
+import daniel from "./assets/hosts/daniel.jpg";
+import tessa from "./assets/hosts/tessa.jpg";
 
 const STICKERS = import.meta.glob<string>("./assets/stickers/*.png", { eager: true, query: "?url", import: "default" });
 const sticker = (name: string) => STICKERS[`./assets/stickers/${name}.png`] ?? "";
@@ -64,11 +66,21 @@ export function Slide({ index, event, url }: { index: number; event: EventInfo; 
         <div className="slidegrid">
           <div className="stack">
             <Rise i={0}><span className="label">Who we are</span></Rise>
-            <Rise i={1}><h2 className="big">People in Cape Town who use Claude, and like meeting others who do</h2></Rise>
-            <Rise i={2}><p className="lead">Run by volunteers. Free, friendly and open to everyone.</p></Rise>
-            <Rise i={3}><p className="sub">We're a community group, so we don't speak for Anthropic.</p></Rise>
+            <Rise i={1}><h2 className="big">A volunteer community of Claude enthusiasts</h2></Rise>
+            <Rise i={2}><p className="lead">Run by Daniel and Tessa, the Claude ambassadors in Cape Town.</p></Rise>
+            <Rise i={3}><p className="sub">Free, friendly and open to everyone. We're a community group, so we don't speak for Anthropic.</p></Rise>
           </div>
-          <Art name="heart" className="hero-art" />
+          <div className="faces">
+            {[
+              { img: daniel, name: "Daniel", role: "Senior SysDev @ JUMO" },
+              { img: tessa, name: "Tessa", role: "AI Enablement Lead @ Origami" },
+            ].map((h, i) => (
+              <figure className="face" key={h.name} style={{ "--i": i } as React.CSSProperties}>
+                <img src={h.img} alt={h.name} />
+                <figcaption><strong>{h.name}</strong><span>{h.role}</span></figcaption>
+              </figure>
+            ))}
+          </div>
         </div>
       );
       break;
@@ -80,7 +92,7 @@ export function Slide({ index, event, url }: { index: number; event: EventInfo; 
           <ol className="timeline">
             {[
               ["Welcome", "How it all works"],
-              ...Array.from({ length: rounds }, (_, i) => [`Round ${i + 1}`, i === 0 ? "Your first table, and a topic the room picks" : "A new table and a new topic"]),
+              ...Array.from({ length: rounds }, (_, i) => [`Round ${i + 1}`, i === 0 ? "Your first table, and a topic the room votes for" : "Snack and coffee break, then a new table and topic"]),
               ["Ask us anything", "Questions for the ambassadors"],
               ["Photo and coffee", "Stay and chat"],
             ].map(([title, text], i) => (
@@ -98,28 +110,37 @@ export function Slide({ index, event, url }: { index: number; event: EventInfo; 
       body = (
         <div className="stack wide">
           <Rise i={0}><span className="label">How a round works</span></Rise>
-          <Rise i={1}><h2 className="big">Vote, spin, talk, share</h2></Rise>
+          <Rise i={1}><h2 className="big">{event.wheel === false ? "Vote, talk, share, snack" : "Vote, spin, talk, share"}</h2></Rise>
           <ol className="roundsteps">
             <li style={{ "--i": 0 } as React.CSSProperties}>
               <div className="icon bars" aria-hidden="true"><i /><i /><i /></div>
               <strong>1. Vote</strong>
-              <span>Pick up to {event.votesEach} topics on your phone. You get {minutes(event.voteSeconds)}.</span>
+              <span>{event.votesEach === 1 ? "Pick one topic" : `Pick up to ${event.votesEach} topics`} on your phone. You get {minutes(event.voteSeconds)}.{event.wheel === false ? " The most votes wins." : ""}</span>
             </li>
-            <li style={{ "--i": 1 } as React.CSSProperties}>
-              <div className="icon miniwheel" aria-hidden="true" />
-              <strong>2. Spin</strong>
-              <span>The top three go on the wheel. It picks one for the whole room.</span>
-            </li>
-            <li style={{ "--i": 2 } as React.CSSProperties}>
+            {event.wheel !== false && (
+              <li style={{ "--i": 1 } as React.CSSProperties}>
+                <div className="icon miniwheel" aria-hidden="true" />
+                <strong>2. Spin</strong>
+                <span>The top three go on the wheel. It picks one for the whole room.</span>
+              </li>
+            )}
+            <li style={{ "--i": event.wheel === false ? 1 : 2 } as React.CSSProperties}>
               <div className="icon seats" aria-hidden="true"><i /><i /><i /><i /><i /><i /></div>
-              <strong>3. Talk</strong>
+              <strong>{event.wheel === false ? 2 : 3}. Talk</strong>
               <span>{event.roundMinutes} minutes at your table, with a table host to get things going.</span>
             </li>
-            <li style={{ "--i": 3 } as React.CSSProperties}>
+            <li style={{ "--i": event.wheel === false ? 2 : 3 } as React.CSSProperties}>
               <div className="icon bubbles" aria-hidden="true"><i /><i /><i /></div>
-              <strong>4. Share</strong>
-              <span>{event.roomMinutes} minutes with the whole room. Then a new table.</span>
+              <strong>{event.wheel === false ? 3 : 4}. Share</strong>
+              <span>{event.roomMinutes} minutes with the whole room.{event.wheel === false ? "" : " Then a new table."}</span>
             </li>
+            {event.wheel === false && (
+              <li style={{ "--i": 3 } as React.CSSProperties}>
+                <img className="icon stepart" src={sticker("coffee")} alt="" />
+                <strong>4. Snack</strong>
+                <span>A short break for snacks and coffee. Then find your new table.</span>
+              </li>
+            )}
           </ol>
         </div>
       );
@@ -149,12 +170,11 @@ export function Slide({ index, event, url }: { index: number; event: EventInfo; 
           <div className="stack">
             <Rise i={0}><span className="label">Table hosts</span></Rise>
             <Rise i={1}><h2 className="big">Every table has a host to get it started</h2></Rise>
-            <Rise i={2}><p className="lead">Your phone tells you if it's you this round. It shows what to do, too.</p></Rise>
+            <Rise i={2}><p className="lead">Your phone tells you if it's you this round.</p></Rise>
             <ul className="points">
-              <Rise i={3}><li>Say hello and go round the table: your name, and how you use Claude.</li></Rise>
-              <Rise i={4}><li>Read the topic out and ask who wants to start.</li></Rise>
-              <Rise i={5}><li>Make sure everyone gets a turn.</li></Rise>
-              <Rise i={6}><li>Agree one thought to share with the room.</li></Rise>
+              <Rise i={3}><li>Say who you are and what you do.</li></Rise>
+              <Rise i={4}><li>Read the question out and give your own thoughts first.</li></Rise>
+              <Rise i={5}><li>Then open it up. Everyone says who they are as they join in.</li></Rise>
             </ul>
           </div>
           <Art name="headphones" className="hero-art" />
@@ -183,7 +203,7 @@ export function Slide({ index, event, url }: { index: number; event: EventInfo; 
             <Rise i={2}><p className="lead">The first vote opens on your phone in a moment.</p></Rise>
             <Rise i={3}><div className="row scan"><Qr url={url} size={110} /><span>Not signed in yet?<br />Scan here.</span></div></Rise>
           </div>
-          <div className="bigwheel" aria-hidden="true"><div className="miniwheel" /><span /></div>
+          {event.wheel === false ? <Art name="wand" className="hero-art" /> : <div className="bigwheel" aria-hidden="true"><div className="miniwheel" /><span /></div>}
         </div>
       );
       break;

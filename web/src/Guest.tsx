@@ -185,7 +185,7 @@ function Joined({ view, token, refresh }: { view: GuestView; token: string; refr
           <p className="sub">{table.newFaces === table.mates.length ? "Everyone at this table is new to you." : `${table.newFaces} new ${table.newFaces === 1 ? "face" : "faces"} at this table.`}</p>
         )}
         <Mates table={table} />
-        <p className="sub">Take a seat and say hello. The vote opens on this page in a moment.</p>
+        <p className="sub">Short break first: grab a snack and a coffee, then find your new table. The vote opens on this page once everyone is seated.</p>
       </div>
     );
   }
@@ -207,9 +207,9 @@ function Joined({ view, token, refresh }: { view: GuestView; token: string; refr
         {head(`Round ${round.number} of ${event.totalRounds}`)}
         {spin === "done" && round.topic ? topicCard : (
           <div className="card topic">
-            <span className="label">{round.spunAt ? "The wheel is turning" : "Voting has closed"}</span>
+            <span className="label">{event.wheel !== false && round.spunAt ? "The wheel is turning" : "Voting has closed"}</span>
             <h2>Eyes on the big screen</h2>
-            <p className="sub">The wheel picks one of the room's top {round.top.length === 3 ? "three" : "topics"}.</p>
+            <p className="sub">{event.wheel === false ? "The topic with the most votes is this round's topic." : `The wheel picks one of the room's top ${round.top.length === 3 ? "three" : "topics"}.`}</p>
           </div>
         )}
         {small}
@@ -228,16 +228,15 @@ function Joined({ view, token, refresh }: { view: GuestView; token: string; refr
           <div className="card hostcard">
             <h3>{me.name}, you're hosting this table</h3>
             <ol>
-              <li>Say hello and introduce yourself. Then go round the table: name, and how each person uses Claude.</li>
-              <li>Read the topic out and ask who wants to start.</li>
-              <li>Keep it moving so everyone gets a turn.</li>
-              <li>Near the end, agree one thought to share with the room.</li>
+              <li>Kick things off: say who you are and what you do.</li>
+              <li>Read the question out and give your own thoughts first.</li>
+              <li>Then open it up. No need to go round the table: people say who they are as they join in.</li>
             </ol>
           </div>
         ) : !table.host ? (
           <div className="card hostcard">
             <h3>Who will kick things off?</h3>
-            <p className="sub">Nobody at this table is down to host. Start with names and how you each use Claude, then take the topic from there.</p>
+            <p className="sub">Nobody at this table is down to host. One of you: say who you are and what you do, read the question out and give your view. Everyone else says who they are as they join in.</p>
           </div>
         ) : null}
         <Mates table={table} />
@@ -346,7 +345,8 @@ function Ballot({ vote, token }: { vote: NonNullable<GuestView["vote"]>; token: 
   }
   function toggle(id: string) {
     const now = want.current;
-    const next = now.includes(id) ? now.filter((x) => x !== id) : [...now, id];
+    // With one vote each, tapping another topic moves the vote to it.
+    const next = now.includes(id) ? now.filter((x) => x !== id) : vote.max === 1 ? [id] : [...now, id];
     if (next.length > vote.max) return;
     want.current = next;
     setMine(next);
@@ -356,12 +356,12 @@ function Ballot({ vote, token }: { vote: NonNullable<GuestView["vote"]>; token: 
   return (
     <>
       <h1 className="question">What should we talk about?</h1>
-      <p className="sub">Pick up to {vote.max}. {mine.length ? `You've picked ${mine.length}.` : ""}</p>
+      <p className="sub">{vote.max === 1 ? "Pick one." : `Pick up to ${vote.max}. ${mine.length ? `You've picked ${mine.length}.` : ""}`}</p>
       <div className="opts">
         {vote.options.map((o) => {
           const on = mine.includes(o.id);
           return (
-            <button type="button" key={o.id} className={"opt pick" + (on ? " mine" : "")} aria-pressed={on} disabled={!on && full} onClick={() => toggle(o.id)}>
+            <button type="button" key={o.id} className={"opt pick" + (on ? " mine" : "")} aria-pressed={on} disabled={!on && full && vote.max > 1} onClick={() => toggle(o.id)}>
               <span>{o.text}</span>
               <span className="tick" aria-hidden="true">{on ? "✓" : ""}</span>
             </button>
@@ -369,7 +369,7 @@ function Ballot({ vote, token }: { vote: NonNullable<GuestView["vote"]>; token: 
         })}
       </div>
       {error && <p className="error" role="alert">{error}</p>}
-      <p className="fine">The results are on the big screen, not here. You can change your picks until the time is up.</p>
+      <p className="fine">The results are on the big screen, not here. You can change your {vote.max === 1 ? "pick" : "picks"} until the time is up.</p>
     </>
   );
 }

@@ -62,6 +62,8 @@ export type EventInfo = {
   roomMinutes: number;
   voteSeconds: number;
   votesEach: number;
+  /** False when the event runs without the wheel: the top vote is the topic. */
+  wheel?: boolean;
   tableSize: number;
   /** One name per round for its group of topics. */
   groupNames: string[];
