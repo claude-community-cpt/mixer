@@ -245,8 +245,27 @@ export function Slide({ index, event, url }: { index: number; event: EventInfo; 
         </div>
       );
       break;
-    case "join":
-      body = (
+    case "join": {
+      // An event can carry its own links (a WhatsApp group, a Discord): each gets a code to scan.
+      const links = event.joinLinks ?? [];
+      body = links.length ? (
+        <div className="slidegrid scanning">
+          <div className="stack">
+            <Rise i={0}><span className="label">Stay in touch</span></Rise>
+            <Rise i={1}><h2 className="big">Keep the conversation going</h2></Rise>
+            <Rise i={2}><p className="lead">Scan to join. Everything else is at claudecapetown.com/join</p></Rise>
+            <Rise i={3}><p className="sub">Want to help run the next one, give a talk or offer a room? Come and find one of us.</p></Rise>
+          </div>
+          <div className="scans">
+            {links.map((l, i) => (
+              <figure className="scanme" key={l.url} style={{ "--i": i } as React.CSSProperties}>
+                <Qr url={l.url} size={300} />
+                <figcaption><strong>{l.label}</strong>{l.note && <span>{l.note}</span>}</figcaption>
+              </figure>
+            ))}
+          </div>
+        </div>
+      ) : (
         <div className="slidegrid">
           <div className="stack">
             <Rise i={0}><span className="label">Stay in touch</span></Rise>
@@ -259,6 +278,7 @@ export function Slide({ index, event, url }: { index: number; event: EventInfo; 
         </div>
       );
       break;
+    }
     default:
       body = (
         <div className="stack center wide">

@@ -165,6 +165,18 @@ function groupName(ev: Row, round: number): string {
   return clean(names[round - 1], 30) || `Round ${round}`;
 }
 
+/**
+ * The links shown as QR codes on the "Stay in touch" slide, as { label, note, url }.
+ * They live on the event and not in the code, so an invite link is never committed.
+ */
+function joinLinks(raw: unknown) {
+  if (!Array.isArray(raw)) return [];
+  return (raw as Row[])
+    .slice(0, 3)
+    .map((l) => ({ label: clean(l?.label, 30), note: clean(l?.note, 40), url: clean(l?.url, 300) }))
+    .filter((l) => l.label && /^https:\/\//i.test(l.url));
+}
+
 function eventPublic(ev: Row) {
   return {
     code: ev.code,
@@ -186,6 +198,7 @@ function eventPublic(ev: Row) {
     // The slide the big screen is showing in place of the event, if any.
     slide: ev.slide ?? null,
     feedbackUrl: ev.feedback_url,
+    joinLinks: joinLinks(ev.links),
     cardLine: ev.card_line ?? null,
     practice: !!ev.practice_of,
     serverNow: new Date().toISOString(),
@@ -1189,6 +1202,7 @@ async function setup(db: Db, ev: Row, body: Row) {
   if (body.voteSeconds != null) patch.vote_seconds = intIn(body.voteSeconds, 15, 900, "Voting must be 15 seconds to 15 minutes");
   if (body.votesEach != null) patch.votes_each = intIn(body.votesEach, 1, 5, "Votes per person must be 1 to 5");
   if (typeof body.wheel === "boolean") patch.wheel = body.wheel;
+  if (Array.isArray(body.joinLinks)) patch.links = joinLinks(body.joinLinks);
   if (body.tableSize != null) patch.table_size = intIn(body.tableSize, 2, 12, "People per table must be 2 to 12");
   if (Array.isArray(body.groupNames)) patch.group_names = (body.groupNames as unknown[]).slice(0, 8).map((g) => clean(g, 30));
   if (body.feedbackUrl != null) {
@@ -1264,6 +1278,7 @@ async function startPractice(db: Db, ev: Row, body: Row) {
       vote_seconds: 45,
       votes_each: ev.votes_each,
       wheel: ev.wheel !== false,
+      links: joinLinks(ev.links),
       table_size: ev.table_size,
       group_names: ev.group_names,
       feedback_url: ev.feedback_url,

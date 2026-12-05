@@ -64,6 +64,8 @@ export type EventInfo = {
   votesEach: number;
   /** False when the event runs without the wheel: the top vote is the topic. */
   wheel?: boolean;
+  /** Links shown as QR codes on the "Stay in touch" slide. */
+  joinLinks?: { label: string; note: string; url: string }[];
   tableSize: number;
   /** One name per round for its group of topics. */
   groupNames: string[];
