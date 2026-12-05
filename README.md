@@ -36,6 +36,7 @@ A host can also step outside that order at any time, from the "Timer" and "Step"
 - **Timer**: pause and resume, add or take off a minute, or restart the step's timer. While paused nothing moves on by itself, and phones and the big screen say "paused".
 - **Back one step**: from any step to the one before, for a button pressed too soon. Votes, ratings and tables are kept. Going back from the new tables and forward again gives everyone the same table.
 - **Skip the wheel**: when the room has an obvious favourite, "End voting and skip the wheel" takes the top vote, or the host picks any of the top three by hand. "Use the wheel after all" clears that.
+- **No wheel at all**: an event with `wheel` set to false (`host.setup {wheel: false}`, or the `events.wheel` column) has no spin. When voting closes, the topic with the most votes is the round's topic, and the host starts the tables. The host can still swap to another of the top three. With "Votes per person" at 1, a tap on another topic moves the vote.
 - **End the event now**: closes the morning early from any round. Back one step undoes it.
 - **Slides**: the big screen can show a short set of slides (welcome, how the morning works, a break, the wrap-up) instead of the event. A host steps through them from the host page, or with the arrow keys on the computer that shows the screen. Slides never change the step, the timer or what phones show, and a slide left up gives way to the event as soon as the step changes or the wheel is spun. The slides are in `web/src/slides.tsx`.
 

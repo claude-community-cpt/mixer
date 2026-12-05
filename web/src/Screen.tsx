@@ -142,8 +142,8 @@ export function Screen() {
       {event.phase === "seating" && (
         <>
           <div className="stack hero">
-            <h2>Find your new table</h2>
-            <p className="sub">Your table number is on your phone. Table hosts are in coral. The vote opens when you're seated.</p>
+            <h2>Short break, then find your new table</h2>
+            <p className="sub">Grab a snack and a coffee. Your new table number is on your phone, and table hosts are in coral. The vote opens when you're seated.</p>
           </div>
           <RoomGrid tables={view.tables} />
         </>
@@ -152,9 +152,9 @@ export function Screen() {
       {event.phase === "vote" && view.vote && (
         <div className={"votescreen" + (view.vote.options.length > 8 ? " many" : "")} style={{ "--rows": Math.ceil(view.vote.options.length / 2) } as React.CSSProperties}>
           <div className="stack">
-            <span className="label">Vote on your phone · pick up to {event.votesEach}</span>
+            <span className="label">Vote on your phone · {event.votesEach === 1 ? "pick one" : `pick up to ${event.votesEach}`}</span>
             <h2 className="question">What should we talk about{round.number === 1 ? " first" : " next"}?</h2>
-            <p className="sub">{view.vote.voted} of {view.vote.of} have voted. The top three go on the wheel.</p>
+            <p className="sub">{view.vote.voted} of {view.vote.of} have voted. {event.wheel === false ? "The topic with the most votes wins." : "The top three go on the wheel."}</p>
           </div>
           <VoteBars vote={view.vote} />
         </div>
@@ -164,7 +164,7 @@ export function Screen() {
         <div className="stack hero center">
           <span className="label">The room has chosen</span>
           <p className="chosen">{round.topic}</p>
-          <p className="sub">A clear favourite, so no wheel this round.</p>
+          <p className="sub">{event.wheel === false ? "It had the most votes. Tables start in a moment." : "A clear favourite, so no wheel this round."}</p>
         </div>
       )}
 
@@ -179,7 +179,7 @@ export function Screen() {
         <div className="stack hero center">
           <span className="label">At your tables</span>
           <p className="chosen">{round.topic}</p>
-          <p className="sub">Table hosts, start with a round of hellos. The room comes back together when the timer ends.</p>
+          <p className="sub">Table hosts: say who you are, read the question out and give your view first. The room comes back together when the timer ends.</p>
         </div>
       )}
 

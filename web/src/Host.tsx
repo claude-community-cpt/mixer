@@ -124,6 +124,8 @@ function Dashboard({ code, login, view, setView, refresh, stale, signOut }: {
 
   const active = view.guests.filter((g) => !g.left);
   const spun = !!round.spunAt;
+  // The event runs without the wheel: the top vote is the topic when voting closes.
+  const noWheel = event.wheel === false;
   const r = round.number;
   const next =
     event.phase === "lobby" ? "Start round 1 voting"
@@ -137,15 +139,15 @@ function Dashboard({ code, login, view, setView, refresh, stale, signOut }: {
     event.phase === "lobby" ? "Doors open"
     : event.phase === "seating" ? `Round ${r} · new tables are out`
     : event.phase === "vote" ? `Round ${r} · voting is open`
-    : event.phase === "wheel" ? `Round ${r} · ${spun ? "the wheel has chosen" : "voting has closed"}`
+    : event.phase === "wheel" ? `Round ${r} · ${spun ? (noWheel ? "the room has chosen" : "the wheel has chosen") : "voting has closed"}`
     : event.phase === "table" ? `Round ${r} · table discussion`
     : event.phase === "room" ? `Round ${r} · room discussion`
     : "Finished";
   const hint =
     event.phase === "lobby" ? `Everyone keeps the table they have. A last table of ${Math.floor(event.tableSize / 2)} or fewer is folded into the others.`
-    : event.phase === "seating" ? `Wait until people are seated. Round ${r} votes on the "${round.group}" topics.`
-    : event.phase === "vote" ? "Voting also ends by itself when the time is up, and every phone moves on."
-    : event.phase === "wheel" ? (spun ? `The topic is "${round.topic}".` : "The top three are on the big screen. Spin when the room is watching.")
+    : event.phase === "seating" ? `This is the short snack and coffee break. Wait until people are seated. Round ${r} votes on the "${round.group}" topics.`
+    : event.phase === "vote" ? (noWheel ? "Voting also ends by itself when the time is up. The topic with the most votes is the round's topic." : "Voting also ends by itself when the time is up, and every phone moves on.")
+    : event.phase === "wheel" ? (spun ? `The topic is "${round.topic}".${noWheel ? " Read it out, then start the tables." : ""}` : noWheel ? "There are no topics to choose from. Go back and add one under Topics." : "The top three are on the big screen. Spin when the room is watching.")
     : event.phase === "table" ? "The room discussion opens by itself when the time is up."
     : event.phase === "room" ? "Lead the open discussion from the front. Move on when you're ready: the timer is only a guide."
     : "";
@@ -155,14 +157,14 @@ function Dashboard({ code, login, view, setView, refresh, stale, signOut }: {
     event.phase === "seating" ? `the round ${r - 1} room discussion`
     : event.phase === "vote" ? (r <= 1 ? "doors open" : `the round ${r} tables`)
     : event.phase === "wheel" ? "the vote"
-    : event.phase === "table" ? "the wheel"
+    : event.phase === "table" ? (noWheel ? "the vote result" : "the wheel")
     : event.phase === "room" ? "the table discussion"
     : event.phase === "finished" && event.round > 0 ? `the round ${event.round} room discussion`
     : "";
   const backNote =
     event.phase === "vote" ? "Voting closes without a result. Everyone's picks are kept for when it opens again."
-    : event.phase === "wheel" ? "Voting opens again with a fresh timer, and the top three are counted again when it closes."
-    : event.phase === "table" ? "The topic stays as it is. From the wheel you can spin again, pick another, or start the table discussion again."
+    : event.phase === "wheel" ? (noWheel ? "Voting opens again with a fresh timer, and the votes are counted again when it closes." : "Voting opens again with a fresh timer, and the top three are counted again when it closes.")
+    : event.phase === "table" ? (noWheel ? "The topic stays as it is. From there you can pick another of the top three, or start the table discussion again." : "The topic stays as it is. From the wheel you can spin again, pick another, or start the table discussion again.")
     : event.phase === "room" ? "The table timer starts again from the top. Ratings given so far are kept."
     : event.phase === "seating" ? "Everyone's phone goes back to their last table. The same new tables come back when you move on."
     : "Phones go back to the last room discussion.";
@@ -175,7 +177,7 @@ function Dashboard({ code, login, view, setView, refresh, stale, signOut }: {
   const wide = useMemo(() => window.matchMedia("(min-width: 700px)").matches, []);
   const firstGroupEmpty = !view.topics.some((t) => t.status === "approved" && t.group === (event.phase === "lobby" ? 1 : r));
   const seatsShort = active.length > view.tableCount * event.tableSize;
-  const showBar = !!next || (event.phase === "wheel" && !spun);
+  const showBar = !!next || (event.phase === "wheel" && !spun && !noWheel);
 
   return (
     <main className={"host" + (showBar ? " hasbar" : "")}>
@@ -204,7 +206,7 @@ function Dashboard({ code, login, view, setView, refresh, stale, signOut }: {
           </div>
           {showBar && (
             <div className="advance">
-              {event.phase === "wheel" && !spun ? (
+              {event.phase === "wheel" && !spun && !noWheel ? (
                 <button type="button" className="primary big" disabled={busy} onClick={() => act("spin")}>Spin the wheel</button>
               ) : !confirming ? (
                 <button type="button" className="primary big" disabled={busy} onClick={() => setConfirming(true)}>{next}</button>
@@ -256,19 +258,21 @@ function Dashboard({ code, login, view, setView, refresh, stale, signOut }: {
         <section className="panel">
           <h2>Votes so far · {view.vote.voted} of {view.vote.of} have voted</h2>
           <VoteBars vote={view.vote} />
-          <div className="row">
-            <button type="button" disabled={busy || view.vote.options.every((o) => o.votes === 0)}
-              onClick={() => { if (window.confirm?.("End voting and go with the topic that has the most votes, without the wheel?") ?? true) act("pickTopic"); }}>
-              End voting and skip the wheel
-            </button>
-          </div>
-          <p className="fine">Guests cannot see these counts on their phones. The big screen shows them. Skipping the wheel takes the topic with the most votes.</p>
+          {!noWheel && (
+            <div className="row">
+              <button type="button" disabled={busy || view.vote.options.every((o) => o.votes === 0)}
+                onClick={() => { if (window.confirm?.("End voting and go with the topic that has the most votes, without the wheel?") ?? true) act("pickTopic"); }}>
+                End voting and skip the wheel
+              </button>
+            </div>
+          )}
+          <p className="fine">Guests cannot see these counts on their phones. The big screen shows them. {noWheel ? "When voting ends, the topic with the most votes is the round's topic." : "Skipping the wheel takes the topic with the most votes."}</p>
         </section>
       )}
       {event.phase === "wheel" && (
         <section className="panel">
-          <h2>{spun ? (round.picked ? "You chose" : "The wheel chose") : "On the wheel"}</h2>
-          {!spun && runaway && (
+          <h2>{noWheel ? "This round's topic" : spun ? (round.picked ? "You chose" : "The wheel chose") : "On the wheel"}</h2>
+          {!spun && runaway && !noWheel && (
             <p className="warn">"{first.text}" is well ahead, with {first.votes} votes to {second?.votes ?? 0}. You can skip the wheel and go with it.</p>
           )}
           <ol className="list plainlist">
@@ -282,10 +286,10 @@ function Dashboard({ code, login, view, setView, refresh, stale, signOut }: {
             ))}
           </ol>
           <div className="row">
-            {!spun && <button type="button" disabled={busy} onClick={() => act("pickTopic")}>Skip the wheel: go with the top vote</button>}
-            {spun && <button type="button" disabled={busy} onClick={() => act("respin")}>{round.picked ? "Use the wheel after all" : "Clear it and spin again"}</button>}
+            {!spun && <button type="button" disabled={busy} onClick={() => act("pickTopic")}>{noWheel ? "Go with the top vote" : "Skip the wheel: go with the top vote"}</button>}
+            {spun && !noWheel && <button type="button" disabled={busy} onClick={() => act("respin")}>{round.picked ? "Use the wheel after all" : "Clear it and spin again"}</button>}
           </div>
-          <p className="fine">Picking a topic here shows it on the big screen and on every phone straight away, with no spin.</p>
+          <p className="fine">{noWheel ? "The topic with the most votes was chosen when voting closed. Picking another here shows it on the big screen and on every phone straight away." : "Picking a topic here shows it on the big screen and on every phone straight away, with no spin."}</p>
         </section>
       )}
       {view.results.length > 0 && (
