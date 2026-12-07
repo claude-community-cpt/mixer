@@ -4,7 +4,7 @@
 const STICKERS = import.meta.glob<string>("./assets/stickers/*.png", { eager: true, query: "?url", import: "default" });
 
 // A line to go with each Clawd sticker.
-const LINES: Record<string, string> = {
+export const LINES: Record<string, string> = {
   clawd: "Showed up, pulled up a chair, joined in.",
   coffee: "Came for the coffee, stayed for the chat.",
   dizzy: "Three tables, three topics, one happy head-spin.",
@@ -15,14 +15,40 @@ const LINES: Record<string, string> = {
   magnifier: "Asked the good questions.",
   shiny: "Shared something shiny and new.",
   skateboard: "Rolled from table to table.",
+  ultrathink: "Did some proper deep thinking.",
   vibing: "Good coffee, good questions, good vibes.",
   wand: "Swapped a few tricks of the trade.",
+};
+
+const LABELS: Record<string, string> = {
+  clawd: "Clawd",
+  coffee: "Clawd with a coffee",
+  dizzy: "Dizzy Clawd",
+  happy: "Happy Clawd",
+  headphones: "Clawd with headphones",
+  heart: "Clawd with a heart",
+  lightbulb: "Clawd with a light bulb",
+  magnifier: "Clawd with a magnifying glass",
+  shiny: "Shiny Clawd",
+  skateboard: "Clawd on a skateboard",
+  ultrathink: "Clawd thinking hard",
+  vibing: "Clawd vibing",
+  wand: "Clawd with a wand",
 };
 
 const names = Object.keys(STICKERS)
   .map((path) => path.split("/").pop()!.replace(".png", ""))
   .filter((n) => LINES[n])
   .sort();
+
+/** Every sticker a guest can pick, with its picture and a few words for screen readers. */
+export const STICKER_CHOICES = names.map((name) => ({ name, url: STICKERS[`./assets/stickers/${name}.png`], label: LABELS[name] ?? name }));
+
+/** Lines offered to everyone when the host has not written any for the event. */
+export const GENERAL_LINES = [LINES.coffee, LINES.happy, LINES.vibing];
+
+export const MAX_CARD_NAME = 24;
+export const MAX_CARD_LINE = 60;
 
 /** The same sticker every time for the same guest, but a different one for each. */
 export function stickerFor(seed: string): string {
@@ -54,7 +80,8 @@ function fitText(ctx: CanvasRenderingContext2D, text: string, y: number, font: (
 const W = 1080;
 const H = 1350;
 
-export async function drawCard(o: { name: string; eventName: string; line: string; sticker: string }): Promise<Blob> {
+/** `byline` is the guest's line under their name. `line` is the event's own line at the foot, such as the date. */
+export async function drawCard(o: { name: string; eventName: string; line: string; sticker: string; byline?: string }): Promise<Blob> {
   const canvas = document.createElement("canvas");
   canvas.width = W;
   canvas.height = H;
@@ -63,7 +90,8 @@ export async function drawCard(o: { name: string; eventName: string; line: strin
   const sans = (px: number, weight = 500) => `${weight} ${px}px Poppins, system-ui, sans-serif`;
   // The page fonts may not have been used yet at these weights.
   await Promise.all([serif(100), sans(40), sans(40, 600)].map((f) => document.fonts?.load(f).catch(() => null)));
-  const img = await load(STICKERS[`./assets/stickers/${o.sticker}.png`]);
+  const sticker = LINES[o.sticker] ? o.sticker : names[0];
+  const img = await load(STICKERS[`./assets/stickers/${sticker}.png`]);
 
   const coral = "#d97757";
   const ink = "#141413";
@@ -103,7 +131,7 @@ export async function drawCard(o: { name: string; eventName: string; line: strin
   ctx.fillStyle = "#c5633f";
   fitText(ctx, o.name, 1010, (px) => sans(px, 600), 76, W - 220);
   ctx.fillStyle = "rgba(20, 20, 19, .7)";
-  fitText(ctx, LINES[o.sticker], 1090, sans, 34, W - 200);
+  fitText(ctx, o.byline?.trim() || LINES[sticker], 1090, sans, 34, W - 200);
 
   ctx.fillStyle = "rgba(20, 20, 19, .12)";
   ctx.fillRect(W / 2 - 60, 1140, 120, 3);

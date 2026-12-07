@@ -21,7 +21,7 @@ const SPECS: Record<string, TableSpec> = {
     defaults: () => ({
       id: id(), phase: "lobby", round: 0, total_rounds: 3, round_minutes: 25, round_ends_at: null, current_poll: null,
       pin_fail_count: 0, pin_locked_until: null, feedback_url: null, created_at: stamp(), table_size: 6, vote_seconds: 120,
-      room_minutes: 10, votes_each: 2, wheel: true, links: [], group_names: ["Serious", "Practical", "Fun"], card_line: null, practice_of: null, purge_at: null, purged_at: null, paused_left: null, slide: null,
+      room_minutes: 10, votes_each: 2, wheel: true, links: [], group_names: ["Serious", "Practical", "Fun"], card_line: null, card_bylines: [], practice_of: null, purge_at: null, purged_at: null, paused_left: null, slide: null,
     }),
     unique: [["id"], ["code"]],
   },
@@ -29,7 +29,7 @@ const SPECS: Record<string, TableSpec> = {
   guests: {
     defaults: () => ({
       id: id(), token: id(), device_id: null, pinned_table: null, joined_at: stamp(), left_at: null, registered: null,
-      email_hash: null, experience: null, will_host: false, role_group: null, interest: null, bot: false,
+      email_hash: null, experience: null, will_host: false, role_group: null, interest: null, bot: false, card_emails: 0,
     }),
     unique: [["id"], ["token"], ["event_id", "email_hash"]],
   },

@@ -29,7 +29,7 @@ Add `?e=<event code>` to any path to use an event other than the default in `web
 | Table discussion | The topic, and for the table host a short list of what to do | The topic and a countdown | The timer ends, or a host ends it |
 | Room discussion | The topic, optional thumbs up or down, "suggest a topic" | The topic | A host gives out the next tables |
 | New tables (rounds 2 and up) | The new table number and who is there | Every table | A host starts the vote |
-| Finished | A keepsake card to save or share | Thanks | |
+| Finished | A keepsake card to make their own, then save, share or have emailed to them | Thanks | |
 
 A host can also step outside that order at any time, from the "Timer" and "Step" rows at the top of the host page:
 
@@ -61,11 +61,25 @@ On the host page, "Sign-up list" takes the guest export from the event page as a
 
 - **No email address is stored.** The server turns each address into a keyed one-way fingerprint and keeps only that. A guest's address at the door is fingerprinted the same way, compared, and thrown away. A guest who is not found is offered "Join anyway" and shows on the host page as "not on the sign-up list", so a typo never turns anyone away.
 - **Hosts** sign in with their email and the event PIN. Host emails are also kept only as a one-way hash, in the `hosts` table. Rows are added by hand in the database (the SQL is in `supabase/migrations/0003_event_flow.sql`), never from this repository. Five wrong tries lock the host page for five minutes.
-- **The keepsake card** is drawn on the guest's own phone. Nothing is uploaded.
+- **The keepsake card** is drawn on the guest's own phone. The guest can change the name on it, pick a Clawd sticker and pick or write the line under their name. Those choices stay on the phone. Nothing is uploaded unless the guest asks for the card by email.
+- **The card by email** is off until an email service is set up (see "The card by email" below). When it is on, a guest can type the address they signed in with and have the card sent to it. The address is fingerprinted and compared with the one from the door, so a card can only go to the guest's own address, at most three times. The address and the picture are handed to the email service for that one message and are not written to the database or the logs. The email service keeps its own delivery log for a short time, which is worth saying in the event's privacy note.
 - **Afterwards**, "Delete all attendee data" on the host page removes guests, seats, votes, ratings and the sign-up list. Do it within 30 days of the event.
 - **Or it deletes itself.** Under "After the event" a host can pick a date, and the database deletes the same data early that morning with nobody signed in. Postgres has no built-in expiry for rows, so this is a small function (`purge_due_events`, in `supabase/migrations/0004_auto_delete.sql`) that pg_cron runs every hour. A Supabase project on the free plan is paused after about a week without use and a paused project runs no schedule, so pick a date within a few days of the event. If the project is asleep on the date, the delete runs within the hour of it being woken.
 
 Never commit a guest export, an attendee list, a host's contact details, a service role key or a host PIN to this repository.
+
+## The card by email
+
+Guests are offered "Email it to me" on the last screen only when all of these are true: the event has a sign-up list loaded, the guest signed in with an email, and the function has both of these secrets.
+
+| Secret | What it is |
+| --- | --- |
+| `RESEND_API_KEY` | An API key from [Resend](https://resend.com) with permission to send |
+| `CARD_EMAIL_FROM` | The sender, such as `Claude Community Cape Town <cards@claudecapetown.com>`. The domain must be verified with Resend, which means adding the DNS records Resend lists |
+
+Set them with `supabase secrets set NAME=value` or in the Supabase dashboard under Edge Functions, Secrets. Never commit them. To turn the email off again, remove either secret. The sending is in `supabase/functions/mixer/mail.ts`, behind one small function, so another email service can be swapped in there.
+
+The lines a host offers for the card are in Setup on the host page ("Lines guests can pick for their card"), or `host.setup {cardBylines: [...]}`. Up to six, kept in `events.card_bylines`.
 
 ## Practice events
 
@@ -75,7 +89,7 @@ Never commit a guest export, an attendee list, a host's contact details, a servi
 
 - `web/`: React + Vite + TypeScript front end.
 - `supabase/migrations/`: database schema.
-- `supabase/functions/mixer/`: the Edge Function all pages talk to. `index.ts` is the HTTP wrapper, `app.ts` holds every action, `assign.ts` the seating, `emails.ts` the fingerprints. `fakedb.ts` and `scenario.ts` are for tests.
+- `supabase/functions/mixer/`: the Edge Function all pages talk to. `index.ts` is the HTTP wrapper, `app.ts` holds every action, `assign.ts` the seating, `emails.ts` the fingerprints, `mail.ts` the keepsake card email. `fakedb.ts` and `scenario.ts` are for tests.
 - `scripts/simulate.ts`: runs a whole event against the live API with pretend guests.
 
 ## How it fits together
