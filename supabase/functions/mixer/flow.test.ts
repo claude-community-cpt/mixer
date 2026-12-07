@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { ApiError, dispatch, hostEmailHash, pinHash } from "./app.ts";
+import { ApiError, dispatch, hostEmailHash, pinHash, setMailer } from "./app.ts";
+import { type CardMail, cardMessage } from "./mail.ts";
 import { FakeDb } from "./fakedb.ts";
 import { type Call, runDrills, runEvent } from "./scenario.ts";
 
@@ -343,4 +344,88 @@ test("an event's own join links come back with it, and only https ones are kept"
     { label: "WhatsApp", note: "Announcements", url: "https://chat.example.com/abc" },
     { label: "Discord", note: "Discussion", url: "https://discord.example.com/xyz" },
   ]);
+});
+
+test("a guest can have their card emailed, only to the address they signed in with", async () => {
+  const { db, call } = await setUp("mail", "1234", "host@example.com");
+  const host = (action: string, body = {}) => call("host." + action, { code: "mail", pin: "1234", email: "host@example.com", ...body });
+  const png = "iVBORw0KGgo" + "A".repeat(200);
+  const sent: CardMail[] = [];
+  let failing = false;
+  setMailer((mail) => {
+    if (failing) return Promise.reject(new Error("email service answered 500"));
+    sent.push(mail);
+    return Promise.resolve();
+  });
+  try {
+    // The host offers a few lines for the card. Blank and repeated lines are dropped.
+    let state = await host("setup", { tableCount: 2, cardBylines: ["  Met the Mother City's builders ", "", "Met the Mother City's builders", "x".repeat(90)] });
+    expect(state.event.cardBylines).toEqual(["Met the Mother City's builders", "x".repeat(60)]);
+    state = await host("setup", { cardBylines: Array.from({ length: 9 }, (_, i) => `Line ${i}`) });
+    expect(state.event.cardBylines.length).toBe(6);
+
+    await host("setSignups", { rows: [{ email: "sam@example.com", firstName: "Sam" }] });
+    const sam = await call("join", { code: "mail", name: "Sam", email: "sam@example.com" });
+    const send = (body = {}) => call("card.email", { token: sam.token, email: "Sam@Example.com ", image: png, ...body });
+
+    await expect(send()).rejects.toThrow("too_soon");
+    db.data.events[0].phase = "finished";
+    let view = await call("view", { token: sam.token });
+    expect(view.me.cardEmails).toBe(3);
+    expect(view.event.cardBylines.length).toBe(6);
+
+    // Not to anyone else, and not anything but a picture of the card.
+    await expect(send({ email: "someone.else@example.com" })).rejects.toThrow("email_mismatch");
+    await expect(send({ email: "not an address" })).rejects.toThrow("bad_email");
+    await expect(send({ image: "PGh0bWw+" + "A".repeat(200) })).rejects.toThrow("bad_image");
+    await expect(send({ image: png + "A".repeat(2_000_000) })).rejects.toThrow("bad_image");
+    expect(sent.length).toBe(0);
+
+    // A send that fails is not counted.
+    failing = true;
+    await expect(send()).rejects.toThrow("send_failed");
+    failing = false;
+    expect((await call("view", { token: sam.token })).me.cardEmails).toBe(3);
+
+    expect(await send()).toEqual({ sent: true, left: 2 });
+    expect(sent[0]).toEqual({ to: "sam@example.com", name: "Sam", eventName: "Test event", png });
+    await send({ image: "data:image/png;base64," + png });
+    await send();
+    await expect(send()).rejects.toThrow("limit");
+    expect(sent.length).toBe(3);
+    view = await call("view", { token: sam.token });
+    expect(view.me.cardEmails).toBe(0);
+    // The address went to the email service and nowhere else.
+    expect(JSON.stringify(db.data)).not.toContain("@example.com");
+
+    // With no email service set up, guests are not offered it and cannot ask for it.
+    setMailer(null);
+    db.data.guests[0].card_emails = 0;
+    expect((await call("view", { token: sam.token })).me.cardEmails).toBe(0);
+    await expect(send()).rejects.toThrow("no_email");
+  } finally {
+    setMailer(null);
+  }
+});
+
+test("a guest at an event with no sign-up list is not offered the email", async () => {
+  const { db, call } = await setUp("open", "1234", "host@example.com");
+  setMailer(() => Promise.resolve());
+  try {
+    const guest = await call("join", { code: "open", name: "Thandi" });
+    db.data.events[0].phase = "finished";
+    expect((await call("view", { token: guest.token })).me.cardEmails).toBe(0);
+    await expect(call("card.email", { token: guest.token, email: "thandi@example.com", image: "iVBORw0KGgo" + "A".repeat(200) })).rejects.toThrow("no_email");
+  } finally {
+    setMailer(null);
+  }
+});
+
+test("the card email greets the guest and cannot be bent by a name", () => {
+  const m = cardMessage({ name: "<b>Sam</b>", eventName: "Claude & Coffee" });
+  expect(m.subject).toBe("Your card from Claude & Coffee");
+  expect(m.html).not.toContain("<b>Sam</b>");
+  expect(m.html).toContain("cid:card");
+  expect(m.text).toContain("Hi <b>Sam</b>,");
+  expect(m.text + m.html).not.toMatch(/[–—]/);
 });

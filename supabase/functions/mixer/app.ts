@@ -30,12 +30,21 @@ import {
   tablesNeeded,
 } from "./assign.ts";
 import { emailFingerprint, extractEmails, normaliseEmail } from "./emails.ts";
+import { type Mailer, resendMailer } from "./mail.ts";
 
 // Read through globalThis so the tests, which run outside Deno, can load this file.
 const env = (name: string): string => (globalThis as { Deno?: { env: { get(n: string): string | undefined } } }).Deno?.env.get(name) ?? "";
 const SUPABASE_URL = env("SUPABASE_URL");
 // Also keys the email fingerprints. The tests have no key and use a fixed one.
 const SERVICE_KEY = env("SUPABASE_SERVICE_ROLE_KEY") || "test-key";
+
+// Emails a guest their keepsake card. Null until both secrets are set, and
+// then guests are not offered the email at all.
+let mailer: Mailer | null = resendMailer(env("RESEND_API_KEY"), env("CARD_EMAIL_FROM"));
+/** For tests: swap the email service for a stand-in, or null for "not set up". */
+export function setMailer(m: Mailer | null) {
+  mailer = m;
+}
 
 export class ApiError extends Error {
   constructor(public code: string, message: string, public status = 400) {
@@ -51,6 +60,12 @@ const MAX_SIGNUPS = 2000;
 const MAX_SIGNUP_TEXT = 400_000;
 const MAX_TOPICS = 200;
 const MAX_SUGGESTIONS = 3;
+const MAX_BYLINES = 6;
+const MAX_BYLINE = 60;
+// Enough for a typo and a second look, not enough to pester anyone.
+const MAX_CARD_EMAILS = 3;
+// The card is about 200 kB as a PNG. This is base64 characters, about 1.5 MB of picture.
+const MAX_CARD_IMAGE = 2_000_000;
 const MAX_BOTS = 120;
 const TOP_N = 3;
 const MAX_SLIDE = 40;
@@ -180,6 +195,12 @@ function joinLinks(raw: unknown) {
     .filter((l) => l.label && /^https:\/\//i.test(l.url));
 }
 
+/** The lines a host offers for the keepsake card at this event. */
+function bylines(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return [...new Set((raw as unknown[]).map((l) => clean(l, MAX_BYLINE)).filter(Boolean))].slice(0, MAX_BYLINES);
+}
+
 function eventPublic(ev: Row) {
   return {
     code: ev.code,
@@ -203,6 +224,7 @@ function eventPublic(ev: Row) {
     feedbackUrl: ev.feedback_url,
     joinLinks: joinLinks(ev.links),
     cardLine: ev.card_line ?? null,
+    cardBylines: bylines(ev.card_bylines),
     practice: !!ev.practice_of,
     serverNow: new Date().toISOString(),
   };
@@ -760,7 +782,9 @@ async function addGuestRow(db: Db, ev: Row, rawName: unknown, deviceId: string |
 // What the sign-in page needs before anyone has joined.
 async function info(db: Db, body: Row) {
   const ev = await getEvent(db, body.code);
-  return { name: ev.name, phase: ev.phase, practice: !!ev.practice_of, asksEmail: await hasSignups(db, ev.id) };
+  const asksEmail = await hasSignups(db, ev.id);
+  // emailsCards: guests can have their keepsake card emailed at the end, so the sign-in page can say so.
+  return { name: ev.name, phase: ev.phase, practice: !!ev.practice_of, asksEmail, emailsCards: asksEmail && !!mailer };
 }
 
 async function join(db: Db, body: Row) {
@@ -848,7 +872,8 @@ async function view(db: Db, body: Row) {
   const ev = await tick(db, found.ev);
   const out: Row = {
     event: eventPublic(ev),
-    me: { name: guest.name, left: !!guest.left_at },
+    // cardEmails: how many more times this guest can have their card emailed. 0 hides the offer.
+    me: { name: guest.name, left: !!guest.left_at, cardEmails: mailer && guest.email_hash ? Math.max(0, MAX_CARD_EMAILS - (guest.card_emails ?? 0)) : 0 },
     round: null,
     table: null,
     topics: null,
@@ -910,6 +935,46 @@ async function view(db: Db, body: Row) {
     out.rating = { mine: r ? r.up : null };
   }
   return out;
+}
+
+/** The card picture a phone sent, checked to be a PNG of a sensible size. */
+function cardImage(raw: unknown): string {
+  const png = String(raw ?? "").replace(/^data:image\/png;base64,/, "");
+  if (png.length < 100 || png.length > MAX_CARD_IMAGE || !png.startsWith("iVBORw0KGgo") || !/^[A-Za-z0-9+/]+={0,2}$/.test(png)) {
+    throw new ApiError("bad_image", "We couldn't read your card. Save the picture instead.");
+  }
+  return png;
+}
+
+/**
+ * Emails a guest the card they made on their phone. It only goes to the
+ * address they signed in with: the address is fingerprinted and compared, the
+ * same way as at the door, so the app cannot be used to send a picture to
+ * anyone else. The address is handed to the email service and not kept.
+ */
+async function emailCard(db: Db, body: Row) {
+  const { guest, ev } = await guestByToken(db, body.token);
+  if (!mailer || !guest.email_hash) throw new ApiError("no_email", "Cards can't be emailed at this event. Save the picture instead.");
+  if (ev.phase !== "finished") throw new ApiError("too_soon", "Your card is ready when the event finishes");
+  const email = normaliseEmail(body.email);
+  if (!email) throw new ApiError("bad_email", "Type your email address");
+  if ((await emailFingerprint(SERVICE_KEY, ev.id, email)) !== guest.email_hash) {
+    throw new ApiError("email_mismatch", "Use the email address you signed in with today");
+  }
+  const png = cardImage(body.image);
+  const sent = guest.card_emails ?? 0;
+  if (sent >= MAX_CARD_EMAILS) throw new ApiError("limit", "Your card has already been emailed a few times. Save the picture instead.");
+  // Counted before sending, and only if nobody else counted first, so two taps cannot send twice.
+  const claimed = (await must(db.from("guests").update({ card_emails: sent + 1 }).eq("id", guest.id).eq("card_emails", sent).select("id"))) as Row[];
+  if (!claimed.length) throw new ApiError("busy", "Your card is already on its way");
+  try {
+    await mailer({ to: email, name: guest.name, eventName: String(ev.name).replace(/ \(practice\)$/, ""), png });
+  } catch (e) {
+    console.error("card email failed:", e instanceof Error ? e.message : "unknown");
+    await must(db.from("guests").update({ card_emails: sent }).eq("id", guest.id).eq("card_emails", sent + 1).select("id"));
+    throw new ApiError("send_failed", "We couldn't send the email. Try again, or save the picture.", 502);
+  }
+  return { sent: true, left: MAX_CARD_EMAILS - sent - 1 };
 }
 
 async function suggest(db: Db, body: Row) {
@@ -1214,6 +1279,7 @@ async function setup(db: Db, ev: Row, body: Row) {
     patch.feedback_url = u || null;
   }
   if (body.cardLine != null) patch.card_line = clean(body.cardLine, 60) || null;
+  if (Array.isArray(body.cardBylines)) patch.card_bylines = bylines(body.cardBylines);
   if (body.purgeAt !== undefined) {
     // When the database deletes this event's attendee data by itself. Empty turns it off.
     if (body.purgeAt === null || body.purgeAt === "") patch.purge_at = null;
@@ -1286,6 +1352,7 @@ async function startPractice(db: Db, ev: Row, body: Row) {
       group_names: ev.group_names,
       feedback_url: ev.feedback_url,
       card_line: ev.card_line,
+      card_bylines: ev.card_bylines ?? [],
       host_pin_hash: await pinHash(code, clean(body.pin, 20)),
       practice_of: ev.id,
     }).select("*").single(),
@@ -1493,6 +1560,7 @@ export function dispatch(db: Db, body: Row): Promise<unknown> {
   if (action === "suggest") return suggest(db, body);
   if (action === "vote") return vote(db, body);
   if (action === "rate") return rate(db, body);
+  if (action === "card.email") return emailCard(db, body);
   if (action === "room") return room(db, body);
   if (action.startsWith("host.")) return host(db, action, body);
   return Promise.reject(new ApiError("unknown", "Unknown action", 404));

@@ -2,11 +2,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, eventCode, store, tableColor, type EventInfo, type RoundInfo, type Seat } from "./api";
 import { clock, useLive, useRefreshAtZero, useSpin, useTimer } from "./useLive";
 import { Brand } from "./Brand";
-import { drawCard, stickerFor } from "./card";
+import { drawCard, GENERAL_LINES, LINES, MAX_CARD_LINE, MAX_CARD_NAME, STICKER_CHOICES, stickerFor } from "./card";
 
 type GuestView = {
   event: EventInfo;
-  me: { name: string; left: boolean };
+  /** cardEmails: how many more times the card can be emailed. 0 or missing: not offered. */
+  me: { name: string; left: boolean; cardEmails?: number };
   round: RoundInfo | null;
   table: null | { number: number; moved: boolean; iAmHost: boolean; host: string | null; mates: Seat[]; newFaces: number | null };
   topics: null | {
@@ -66,14 +67,14 @@ function Join({ code, onJoined }: { code: string; onJoined: (token: string) => v
   const [email, setEmail] = useState("");
   // What the event is called, and whether it has a sign-up list to match against.
   // Until we know, the email box stays hidden.
-  const [info, setInfo] = useState<{ name: string; asksEmail: boolean; practice: boolean } | null>(null);
+  const [info, setInfo] = useState<{ name: string; asksEmail: boolean; practice: boolean; emailsCards?: boolean } | null>(null);
   const [asksEmail, setAsksEmail] = useState(false);
   const [notFound, setNotFound] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
     let on = true;
-    api<{ name: string; asksEmail: boolean; practice: boolean }>("info", { code })
+    api<{ name: string; asksEmail: boolean; practice: boolean; emailsCards?: boolean }>("info", { code })
       .then((d) => { if (on) { setInfo(d); setAsksEmail(!!d.asksEmail); } })
       .catch(() => {});
     return () => { on = false; };
@@ -109,7 +110,11 @@ function Join({ code, onJoined }: { code: string; onJoined: (token: string) => v
           <label className="label" htmlFor="email">Email you registered with</label>
           <input id="email" type="email" inputMode="email" autoComplete="email" autoCapitalize="none" spellCheck={false} maxLength={254}
             value={email} onChange={(e) => { setEmail(e.target.value); setNotFound(false); }} aria-describedby="email-note" />
-          <p className="fine" id="email-note">Only used to match you to your event sign-up. We don't store it and we won't email you.</p>
+          <p className="fine" id="email-note">
+            {info?.emailsCards
+              ? "Only used to match you to your event sign-up. We don't store it, and we only email you if you ask for your card at the end."
+              : "Only used to match you to your event sign-up. We don't store it and we won't email you."}
+          </p>
         </>
       )}
       {error && <p className="error" role="alert">{error}</p>}
@@ -139,7 +144,7 @@ function Joined({ view, token, refresh }: { view: GuestView; token: string; refr
   if (me.left) {
     return <div className="stack"><h1>Thanks for coming, {me.name}</h1><p className="sub">You've been marked as gone. If that's a mistake, tell a host and they'll bring you back.</p></div>;
   }
-  if (event.phase === "finished") return <Finished event={event} name={me.name} token={token} />;
+  if (event.phase === "finished") return <Finished event={event} name={me.name} token={token} emails={me.cardEmails ?? 0} />;
   if (!round) return <p className="sub">Loading...</p>;
   if (!table) {
     return <div className="stack">{steps}<h1>Nearly there, {me.name}</h1><p className="sub">Your table will show up here in a moment. If it doesn't, tell a host.</p></div>;
@@ -398,12 +403,12 @@ function Rating({ mine, token }: { mine: boolean | null; token: string }) {
   );
 }
 
-function Finished({ event, name, token }: { event: EventInfo; name: string; token: string }) {
+function Finished({ event, name, token, emails }: { event: EventInfo; name: string; token: string; emails: number }) {
   return (
     <div className="stack">
       <h1>That's a wrap</h1>
       <p className="sub">Thanks for coming, {name}. Stick around for coffee.</p>
-      <Keepsake event={event} name={name} seed={token} />
+      <Keepsake event={event} name={name} token={token} emails={emails} />
       <a className="button big" href="https://claudecapetown.com/join/" target="_blank" rel="noreferrer">Join the community</a>
       {event.feedbackUrl && <a className="button big" href={event.feedbackUrl} target="_blank" rel="noreferrer">Tell us how it went</a>}
       <p className="fine">Your details from today are deleted after the event. The card is made on your phone and is yours to keep.</p>
@@ -411,43 +416,169 @@ function Finished({ event, name, token }: { event: EventInfo; name: string; toke
   );
 }
 
-function Keepsake({ event, name, seed }: { event: EventInfo; name: string; seed: string }) {
+/** What a guest has chosen for their card. Kept on the phone, so a refresh does not lose it. */
+type CardChoice = {
+  name: string;
+  sticker: string;
+  /** "sticker": the line that goes with the sticker. "pick": one of the offered lines. "own": their own words. */
+  mode: "sticker" | "pick" | "own";
+  pick: string;
+  own: string;
+};
+
+function loadChoice(key: string, fallback: CardChoice): CardChoice {
+  try {
+    const saved = JSON.parse(store(key) ?? "null") as Partial<CardChoice> | null;
+    if (!saved || typeof saved !== "object") return fallback;
+    return {
+      name: typeof saved.name === "string" ? saved.name.slice(0, MAX_CARD_NAME) : fallback.name,
+      sticker: STICKER_CHOICES.some((c) => c.name === saved.sticker) ? saved.sticker! : fallback.sticker,
+      mode: saved.mode === "pick" || saved.mode === "own" ? saved.mode : "sticker",
+      pick: typeof saved.pick === "string" ? saved.pick : "",
+      own: typeof saved.own === "string" ? saved.own.slice(0, MAX_CARD_LINE) : "",
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+function Keepsake({ event, name, token, emails }: { event: EventInfo; name: string; token: string; emails: number }) {
+  const key = `tm:${event.code}:card`;
+  const [choice, setChoice] = useState<CardChoice>(() => loadChoice(key, { name, sticker: stickerFor(token), mode: "sticker", pick: "", own: "" }));
   const [url, setUrl] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [failed, setFailed] = useState(false);
   const eventName = event.name.replace(/ \(practice\)$/, "");
   const line = event.cardLine ?? new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+
+  // The lines on offer: the one that goes with the sticker, then the host's for this event, or a few general ones.
+  const stickerLine = LINES[choice.sticker];
+  const offered = (event.cardBylines?.length ? event.cardBylines : GENERAL_LINES).filter((l) => l !== stickerLine);
+  const mode = choice.mode === "pick" && !offered.includes(choice.pick) ? "sticker" : choice.mode;
+  const cardName = choice.name.trim() || name;
+  const byline = mode === "own" ? choice.own.trim() || stickerLine : mode === "pick" ? choice.pick : stickerLine;
+  const change = (patch: Partial<CardChoice>) => {
+    const next = { ...choice, ...patch };
+    setChoice(next);
+    store(key, JSON.stringify(next));
+  };
+
   useEffect(() => {
     let on = true;
     let made = "";
-    drawCard({ name, eventName, line, sticker: stickerFor(seed) })
-      .then((blob) => {
-        if (!on) return;
-        made = URL.createObjectURL(blob);
-        setUrl(made);
-        setFile(new File([blob], "claude-and-coffee.png", { type: "image/png" }));
-      })
-      .catch(() => on && setFailed(true));
+    // A short wait, so typing a name does not redraw the card on every letter.
+    const wait = setTimeout(() => {
+      drawCard({ name: cardName, eventName, line, sticker: choice.sticker, byline })
+        .then((blob) => {
+          if (!on) return;
+          made = URL.createObjectURL(blob);
+          setUrl(made);
+          setFile(new File([blob], "claude-community-card.png", { type: "image/png" }));
+        })
+        .catch(() => on && setFailed(true));
+    }, 150);
     return () => {
       on = false;
+      clearTimeout(wait);
       if (made) URL.revokeObjectURL(made);
     };
-  }, [name, eventName, line, seed]);
+  }, [cardName, eventName, line, choice.sticker, byline]);
 
   if (failed) return null;
   const canShare = !!file && !!navigator.canShare?.({ files: [file] });
+  const option = (text: string, on: boolean, pick: () => void) => (
+    <button type="button" key={text} className={"opt pick" + (on ? " mine" : "")} aria-pressed={on} onClick={pick}>
+      <span>{text}</span><span className="tick" aria-hidden="true">{on ? "✓" : ""}</span>
+    </button>
+  );
   return (
     <div className="keepsake">
       <span className="label">Your card from today</span>
-      {url ? <img src={url} width={1080} height={1350} alt={`A card that says ${name} was at ${eventName}`} /> : <div className="cardwait">Drawing your card...</div>}
+      {url ? <img src={url} width={1080} height={1350} alt={`A card that says ${cardName} was at ${eventName}. ${byline}`} /> : <div className="cardwait">Drawing your card...</div>}
       {url && (
         <div className="row">
           {canShare && (
             <button type="button" className="primary big" onClick={() => navigator.share({ files: [file!], title: eventName }).catch(() => {})}>Share</button>
           )}
-          <a className={"button big" + (canShare ? "" : " primary")} href={url} download="claude-and-coffee.png">Save the picture</a>
+          <a className={"button big" + (canShare ? "" : " primary")} href={url} download="claude-community-card.png">Save the picture</a>
         </div>
       )}
+      {file && emails > 0 && <EmailCard token={token} file={file} left={emails} />}
+
+      <div className="card cardedit">
+        <h2>Make it yours</h2>
+        <label className="field"><span className="label">Name on the card</span>
+          <input value={choice.name} maxLength={MAX_CARD_NAME} placeholder={name} autoComplete="off" onChange={(e) => change({ name: e.target.value })} />
+        </label>
+        <fieldset className="field"><legend className="label">Your Clawd</legend>
+          <div className="stickers">
+            {STICKER_CHOICES.map((s) => (
+              <button type="button" key={s.name} className={choice.sticker === s.name ? "mine" : ""} aria-pressed={choice.sticker === s.name} aria-label={s.label} onClick={() => change({ sticker: s.name })}>
+                <img src={s.url} alt="" loading="lazy" />
+              </button>
+            ))}
+          </div>
+        </fieldset>
+        <fieldset className="field"><legend className="label">Your line</legend>
+          <div className="opts">
+            {option(stickerLine, mode === "sticker", () => change({ mode: "sticker" }))}
+            {offered.map((l) => option(l, mode === "pick" && choice.pick === l, () => change({ mode: "pick", pick: l })))}
+            {option("Write my own", mode === "own", () => change({ mode: "own" }))}
+          </div>
+          {mode === "own" && (
+            <input value={choice.own} maxLength={MAX_CARD_LINE} placeholder="Your own line" aria-label="Your own line" autoComplete="off" autoFocus onChange={(e) => change({ own: e.target.value })} />
+          )}
+        </fieldset>
+      </div>
     </div>
+  );
+}
+
+/** Sends the card as drawn to the address the guest signed in with. The address is not kept on the phone or the server. */
+function EmailCard({ token, file, left }: { token: string; file: File; left: number }) {
+  const [open, setOpen] = useState(false);
+  const [email, setEmail] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [sent, setSent] = useState(false);
+  const [remaining, setRemaining] = useState(left);
+  // A change to the card after sending brings the button back, to send the new one.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the picture is the trigger
+  useEffect(() => setSent(false), [file]);
+
+  async function send(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      const image = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result).replace(/^data:[^,]*,/, ""));
+        reader.onerror = () => reject(new Error("unreadable"));
+        reader.readAsDataURL(file);
+      });
+      const out = await api<{ left: number }>("card.email", { token, email, image });
+      setRemaining(out.left);
+      setSent(true);
+      setEmail("");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "We couldn't send the email. Save the picture instead.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (sent) return <p className="sent" role="status">Sent. Your card should be in your inbox in a minute. If it isn't, look in spam.</p>;
+  if (remaining <= 0) return null;
+  if (!open) return <button type="button" className="big" onClick={() => setOpen(true)}>Email it to me</button>;
+  return (
+    <form className="card stack tight" onSubmit={send}>
+      <label className="label" htmlFor="card-email">Email you signed in with</label>
+      <input id="card-email" type="email" inputMode="email" autoComplete="email" autoCapitalize="none" spellCheck={false} maxLength={254} autoFocus
+        value={email} onChange={(e) => setEmail(e.target.value)} aria-describedby="card-email-note" />
+      {error && <p className="error" role="alert">{error}</p>}
+      <button type="submit" className="primary big" disabled={busy || !email.trim()}>{busy ? "Sending..." : "Send my card"}</button>
+      <p className="fine" id="card-email-note">We send the card as it looks now, once, and we don't keep your address.</p>
+    </form>
   );
 }

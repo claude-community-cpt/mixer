@@ -90,6 +90,8 @@ export type EventInfo = {
   slide?: number | null;
   feedbackUrl: string | null;
   cardLine: string | null;
+  /** Lines a host offers for the keepsake card at this event. */
+  cardBylines?: string[];
   practice: boolean;
   serverNow: string;
 };

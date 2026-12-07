@@ -617,6 +617,7 @@ function Setup({ view, busy, act }: { view: HostView; busy: boolean; act: Act })
   const [tableCount, setTableCount] = useState(view.tableCount);
   const [groups, setGroups] = useState<string[]>(e.groupNames);
   const [cardLine, setCardLine] = useState(e.cardLine ?? "");
+  const [cardBylines, setCardBylines] = useState((e.cardBylines ?? []).join("\n"));
   const [feedback, setFeedback] = useState(e.feedbackUrl ?? "");
   const [saved, setSaved] = useState(false);
   const num = (label: string, value: number, set: (n: number) => void, min: number, max: number) => (
@@ -646,6 +647,10 @@ function Setup({ view, busy, act }: { view: HostView; busy: boolean; act: Act })
         ))}
       </div>
       <label className="field"><span className="label">Line on the keepsake card, such as the date and city</span><input value={cardLine} maxLength={60} placeholder="Saturday 5 December 2026 · Cape Town" onChange={(ev) => setCardLine(ev.target.value)} /></label>
+      <label className="field"><span className="label">Lines guests can pick for their card, one per line, up to 6 (optional)</span>
+        <textarea rows={3} value={cardBylines} placeholder={"Met Cape Town's builders over coffee.\nThree tables, a dozen new faces."} onChange={(ev) => setCardBylines(ev.target.value)} />
+      </label>
+      <p className="fine">Guests can also keep the line that goes with their Clawd sticker, or write their own. Each line can be up to 60 letters.</p>
       <label className="field"><span className="label">Feedback link shown at the end (optional)</span><input value={feedback} placeholder="https://" onChange={(ev) => setFeedback(ev.target.value)} /></label>
       <div className="row">
         <button type="button" className="primary" disabled={busy}
@@ -653,7 +658,7 @@ function Setup({ view, busy, act }: { view: HostView; busy: boolean; act: Act })
             setSaved(false);
             setSaved(await act("setup", {
               name, totalRounds: rounds, roundMinutes: minutes, roomMinutes, voteSeconds, votesEach, tableSize, tableCount,
-              groupNames: groups.slice(0, rounds), cardLine, feedbackUrl: feedback,
+              groupNames: groups.slice(0, rounds), cardLine, cardBylines: cardBylines.split("\n"), feedbackUrl: feedback,
             }));
           }}>
           Save setup
