@@ -1,35 +1,66 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": [
+    "Starts from Renovate's own best-practices preset, then bundles updates so that a normal week brings at most three pull requests: npm packages (with the Bun version), GitHub Actions, and the lock file.",
+    "Minor and patch updates merge by themselves once every check passes. Major updates wait for a person."
+  ],
   "extends": ["config:best-practices"],
   "timezone": "Africa/Johannesburg",
   "schedule": ["before 6am on monday"],
-  "minimumReleaseAge": "7 days",
+  "minimumReleaseAge": "3 days",
   "internalChecksFilter": "strict",
-  "prHourlyLimit": 2,
+  "rebaseWhen": "conflicted",
+  "osvVulnerabilityAlerts": true,
   "packageRules": [
     {
-      "description": "Routine updates arrive as one weekly pull request and merge by themselves once every check passes. Versions below 1.0 are left out because their minor releases may break things.",
-      "matchUpdateTypes": ["minor", "patch", "digest", "pin", "pinDigest"],
-      "matchCurrentVersion": "!/^v?0/",
-      "groupName": "routine updates",
+      "description": "npm packages, minor and patch: one pull request a week, merged automatically when the checks pass.",
+      "matchCategories": ["js"],
+      "matchUpdateTypes": ["minor", "patch", "pin", "digest", "pinDigest"],
+      "groupName": "npm packages (minor and patch)",
+      "groupSlug": "npm-minor-patch",
       "automerge": true
     },
     {
-      "description": "Major updates wait for a person to review them.",
+      "description": "npm packages, major: one pull request, for a person to review.",
+      "matchCategories": ["js"],
       "matchUpdateTypes": ["major"],
+      "groupName": "npm packages (major)",
+      "groupSlug": "npm-major",
+      "automerge": false
+    },
+    {
+      "description": "GitHub Actions, minor, patch and digest: one pull request a week, merged automatically when the checks pass.",
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["minor", "patch", "pin", "digest", "pinDigest"],
+      "groupName": "GitHub Actions (minor, patch and digest)",
+      "groupSlug": "actions-minor-patch",
+      "automerge": true
+    },
+    {
+      "description": "GitHub Actions, major: one pull request, for a person to review.",
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["major"],
+      "groupName": "GitHub Actions (major)",
+      "groupSlug": "actions-major",
+      "automerge": false
+    },
+    {
+      "description": "Below version 1.0 a minor release may break things, so it is treated like a major one: its own pull request, for a person to review. Patch releases below 1.0 still go in the weekly bundle.",
+      "matchCurrentVersion": "/^v?0\\./",
+      "matchUpdateTypes": ["minor"],
+      "groupName": null,
+      "groupSlug": null,
       "automerge": false
     }
   ],
   "lockFileMaintenance": {
-    "enabled": true,
-    "automerge": true,
-    "schedule": ["before 6am on the first day of the month"]
+    "description": "Refreshes the lock file every Monday (the preset's schedule) and merges it when the checks pass. This is also how fixes for packages we do not list ourselves arrive.",
+    "automerge": true
   },
   "vulnerabilityAlerts": {
-    "description": "Security fixes skip the weekly schedule and the waiting period, and wait for a person.",
+    "description": "Security fixes skip the weekly schedule and the waiting period. Minor and patch fixes merge when the checks pass; major ones wait for a person.",
     "labels": ["security"],
     "schedule": ["at any time"],
-    "minimumReleaseAge": null,
-    "automerge": false
+    "minimumReleaseAge": null
   }
 }
