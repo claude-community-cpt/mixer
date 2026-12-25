@@ -2,7 +2,8 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "description": [
     "Starts from Renovate's own best-practices preset, then bundles updates so that a normal week brings at most three pull requests: npm packages (with the Bun version), GitHub Actions, and the lock file.",
-    "Minor and patch updates merge by themselves once every check passes. Major updates wait for a person."
+    "Minor and patch updates merge by themselves once every check passes. Major updates wait for a person.",
+    "platformAutomerge is off so that Renovate waits for the checks itself. GitHub's own auto-merge only waits for checks that the branch rules mark as required, and none are, so it merged updates before their tests had finished."
   ],
   "extends": ["config:best-practices"],
   "timezone": "Africa/Johannesburg",
@@ -10,6 +11,7 @@
   "minimumReleaseAge": "3 days",
   "internalChecksFilter": "strict",
   "rebaseWhen": "conflicted",
+  "platformAutomerge": false,
   "osvVulnerabilityAlerts": true,
   "packageRules": [
     {
