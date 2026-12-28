@@ -5,7 +5,7 @@
     "Minor and patch updates merge by themselves once every check passes. Major updates wait for a person.",
     "platformAutomerge is off so that Renovate waits for the checks itself. GitHub's own auto-merge only waits for checks that the branch rules mark as required, and none are, so it merged updates before their tests had finished."
   ],
-  "extends": ["config:best-practices"],
+  "extends": ["config:best-practices", "helpers:pinGitHubActionDigestsToSemver"],
   "timezone": "Africa/Johannesburg",
   "schedule": ["before 6am on monday"],
   "minimumReleaseAge": "3 days",
@@ -56,7 +56,8 @@
     }
   ],
   "lockFileMaintenance": {
-    "description": "Refreshes the lock file every Monday (the preset's schedule) and merges it when the checks pass. This is also how fixes for packages we do not list ourselves arrive.",
+    "description": "Refreshes the lock file every Monday (the preset's schedule) and merges it when the checks pass. This is also how fixes for packages we do not list ourselves arrive. A refresh has no release date, so the waiting period has to be off here or it waits for ever.",
+    "minimumReleaseAge": null,
     "automerge": true
   },
   "vulnerabilityAlerts": {
